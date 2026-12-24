@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS pod_configurations (
 CREATE TABLE IF NOT EXISTS search_rules (
   id TEXT PRIMARY KEY, cluster_id TEXT NOT NULL DEFAULT '', search_text TEXT NOT NULL, replacement_text TEXT NOT NULL,
   matching_mode TEXT NOT NULL DEFAULT 'literal', case_sensitive BIGINT NOT NULL DEFAULT 0, enabled BIGINT NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS flows (id TEXT PRIMARY KEY, name TEXT NOT NULL, definition TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS detection_rules (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, pattern TEXT NOT NULL, classification TEXT NOT NULL, severity TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS search_profiles (

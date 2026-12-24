@@ -31,10 +31,11 @@ pub async fn login(State(state): State<AppState>, headers: HeaderMap, Json(body)
         return Err(AppError::Forbidden);
     }
     let key = body.username.to_lowercase();
-    if let Some((n, at)) = state.failures.lock().expect("lock").get(&key) {
-        if *n >= 5 && at.elapsed().as_secs() < 60 {
-            return Err(AppError::BadRequest("Too many attempts. Wait a minute and try again.".into()));
-        }
+    if let Some((n, at)) = state.failures.lock().expect("lock").get(&key)
+        && *n >= 5
+        && at.elapsed().as_secs() < 60
+    {
+        return Err(AppError::BadRequest("Too many attempts. Wait a minute and try again.".into()));
     }
     let found: Option<(String, String)> = sqlx::query_as("SELECT id, password_hash FROM users WHERE username = $1")
         .bind(body.username.clone())
@@ -320,6 +321,16 @@ pub async fn load_mock(State(state): State<AppState>, user: User) -> AppResult<J
         sqlx::query("INSERT INTO servers (id, name, kind, log_paths) VALUES ($1, 'Mock server', 'local', $2)")
             .bind(Uuid::new_v4().to_string())
             .bind(serde_json::to_string(&[format!("{}/*.log", folder.display())]).map_err(anyhow::Error::from)?)
+            .execute(&state.db)
+            .await?;
+    }
+    let (flows,): (i64,) = sqlx::query_as("SELECT count(*) FROM flows WHERE name = 'Sample checkout'")
+        .fetch_one(&state.db)
+        .await?;
+    if flows == 0 {
+        sqlx::query("INSERT INTO flows (id, name, definition) VALUES ($1, 'Sample checkout', $2)")
+            .bind(Uuid::new_v4().to_string())
+            .bind(include_str!("../trace/sample_flow.json"))
             .execute(&state.db)
             .await?;
     }

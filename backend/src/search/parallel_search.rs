@@ -11,6 +11,7 @@ use crate::kubernetes::discovery::{self, PodInfo};
 use crate::masking::mask;
 use crate::sources::server::{self, Session};
 use crate::state::{AppState, User};
+use crate::trace::{self, Compiled};
 use anyhow::Context;
 use chrono::{DateTime, FixedOffset, Utc};
 use futures::stream::{self, StreamExt};
@@ -44,6 +45,8 @@ pub struct SearchResults {
     pub sources: Vec<SourceResult>,
     pub correlation: Correlation,
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub trace: trace::Trace,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -133,7 +136,7 @@ fn transient(e: &kube::Error) -> bool {
 }
 
 async fn scan_pod(client: kube::Client, job: PodJob, plan: Arc<Plan>) -> SourceResult {
-    let mut scanner = Scanner::new(plan.clone(), FixedOffset::east_opt(0).expect("UTC"));
+    let mut scanner = Scanner::new(plan.clone(), FixedOffset::east_opt(0).expect("UTC")).for_service(&job.info.pod);
     let api: Api<Pod> = Api::namespaced(client, &job.info.namespace);
     let params = LogParams {
         container: Some(job.info.container.clone()),
@@ -196,7 +199,7 @@ async fn server_results(
         .map(|file| {
             let (plan, session, info) = (plan.clone(), &session, info(&file));
             async move {
-                let mut scanner = Scanner::new(plan.clone(), offset);
+                let mut scanner = Scanner::new(plan.clone(), offset).for_service(&file);
                 let work = async {
                     let mut stream = session.read(&file)?;
                     let reader = stream.reader.take().context("no output")?;
@@ -219,7 +222,20 @@ async fn server_results(
     Ok(results)
 }
 
-pub async fn build_plan(state: &AppState, req: &SearchRequest, cancel: CancellationToken) -> anyhow::Result<Arc<Plan>> {
+/// The flows a search may use: the one asked for, or all of them for "auto".
+pub async fn flows_for(state: &AppState, choice: &str) -> anyhow::Result<Vec<Compiled>> {
+    let all = state.flows().await?;
+    match choice {
+        "none" => Ok(Vec::new()),
+        "auto" => Ok(all.into_iter().filter_map(|(_, f)| f.compile().ok()).collect()),
+        id => {
+            let (_, flow) = all.into_iter().find(|(i, _)| i.to_string() == id).context("that flow no longer exists")?;
+            Ok(vec![flow.compile()?])
+        }
+    }
+}
+
+pub async fn build_plan(state: &AppState, req: &SearchRequest, cancel: CancellationToken, flows: &[Compiled]) -> anyhow::Result<Arc<Plan>> {
     let now = Utc::now();
     let (since, until) = req.time.bounds(now);
     let detector = if req.error_detection {
@@ -238,6 +254,7 @@ pub async fn build_plan(state: &AppState, req: &SearchRequest, cancel: Cancellat
         max_bytes: state.config.max_log_bytes,
         now,
         cancel,
+        sides: flows.iter().flat_map(Compiled::sides).collect(),
     }))
 }
 
@@ -247,6 +264,7 @@ pub async fn execute(
     req: SearchRequest,
     id: Uuid,
     plan: Arc<Plan>,
+    flows: Vec<Compiled>,
     progress: tokio::sync::watch::Sender<Progress>,
 ) -> anyhow::Result<SearchResults> {
     let started = plan.now;
@@ -312,6 +330,24 @@ pub async fn execute(
     };
     let searched = split_values(&req.value);
     let correlation = correlate(&sources, &searched);
+    let matched = trace::inputs(&sources);
+    let detector = plan.detector.as_ref();
+    let mut side = Vec::new();
+    for (source, s) in sources.iter_mut().enumerate() {
+        for l in std::mem::take(&mut s.side) {
+            let error = detector.is_some_and(|d| d.detect(&l.text).iter().any(|x| x.severity != "low"));
+            side.push(trace::Input {
+                timestamp: l.timestamp,
+                source,
+                service: s.info.pod.clone(),
+                text: l.text,
+                line_no: 0,
+                error,
+            });
+        }
+    }
+    let flow = if req.flow == "auto" { trace::choose(&flows, &matched) } else { flows.first() };
+    let trace = trace::build(flow, matched, side);
     Ok(SearchResults {
         id,
         searched,
@@ -323,5 +359,6 @@ pub async fn execute(
         sources,
         correlation,
         warnings,
+        trace,
     })
 }

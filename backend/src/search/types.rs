@@ -43,6 +43,10 @@ fn thirty() -> usize {
     30
 }
 
+fn auto() -> String {
+    "auto".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchRequest {
     /// One ID or value per line.
@@ -60,6 +64,9 @@ pub struct SearchRequest {
     pub namespaces: Vec<String>,
     #[serde(default)]
     pub servers: Vec<ServerTarget>,
+    /// "auto" (best saved flow), "none", or a flow id.
+    #[serde(default = "auto")]
+    pub flow: String,
     #[serde(default)]
     pub time: TimeRange,
     #[serde(default = "thirty")]
@@ -137,4 +144,13 @@ pub struct SourceResult {
     pub blocks: Vec<Vec<ResultLine>>,
     pub keywords: Vec<KeywordHit>,
     pub warnings: Vec<String>,
+    /// Lines without the value that a flow asked for. Used to build the trace, then dropped.
+    #[serde(skip)]
+    pub side: Vec<SideLine>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SideLine {
+    pub timestamp: Option<DateTime<Utc>>,
+    pub text: String,
 }

@@ -5,6 +5,7 @@ use super::timestamps;
 use super::types::*;
 use crate::detection::error_detector::ErrorDetector;
 use crate::masking::mask;
+use crate::trace::Side;
 use aho_corasick::AhoCorasick;
 use chrono::{DateTime, FixedOffset, Utc};
 use regex::{Regex, RegexBuilder};
@@ -89,6 +90,8 @@ pub struct Plan {
     pub max_bytes: u64,
     pub now: DateTime<Utc>,
     pub cancel: CancellationToken,
+    /// Services whose lines are needed even without the value.
+    pub sides: Vec<Side>,
 }
 
 struct Raw {
@@ -107,6 +110,10 @@ pub struct Scanner {
     matches: u64,
     long_lines: bool,
     untimed: bool,
+    /// The last time a line carried itself, with the source's time for that line.
+    own: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    finds: Vec<Regex>,
+    side: Vec<SideLine>,
 }
 
 impl Scanner {
@@ -122,13 +129,39 @@ impl Scanner {
             matches: 0,
             long_lines: false,
             untimed: false,
+            own: None,
+            finds: Vec::new(),
+            side: Vec::new(),
+        }
+    }
+
+    /// Names the log being read, so lines a flow needs can be kept.
+    pub fn for_service(mut self, service: &str) -> Self {
+        self.finds = self.plan.sides.iter().filter(|s| s.service.is_match(service)).map(|s| s.find.clone()).collect();
+        self
+    }
+
+    /// The application's own time is better than the collector's, when both plainly mean the same moment.
+    /// Later lines of a multi-line entry take the time of its first line.
+    fn time_of(&mut self, source: Option<DateTime<Utc>>, text: &str) -> Option<DateTime<Utc>> {
+        let own = timestamps::parse(text, self.offset, self.plan.now);
+        let Some(source) = source else { return own.or(self.last_ts) };
+        match own {
+            Some(t) if (t - source).num_seconds().abs() <= 120 => {
+                self.own = Some((t, source));
+                Some(t)
+            }
+            _ => match self.own {
+                Some((t, at)) if (source - at).num_milliseconds().abs() <= 5000 => Some(t),
+                _ => Some(source),
+            },
         }
     }
 
     /// `ts` is the time reported by the log source, when it has one.
     pub fn feed(&mut self, ts: Option<DateTime<Utc>>, text: &str) {
         self.line_no += 1;
-        let ts = ts.or_else(|| timestamps::parse(text, self.offset, self.plan.now)).or(self.last_ts);
+        let ts = self.time_of(ts, text);
         self.last_ts = ts;
         if let Some(t) = ts {
             if self.plan.since.is_some_and(|s| t < s) || self.plan.until.is_some_and(|u| t > u) {
@@ -136,6 +169,12 @@ impl Scanner {
             }
         } else if self.plan.since.is_some() || self.plan.until.is_some() {
             self.untimed = true;
+        }
+        if self.side.len() < 2000 && self.finds.iter().any(|f| f.is_match(text)) {
+            self.side.push(SideLine {
+                timestamp: ts,
+                text: mask(text).into_owned(),
+            });
         }
         let matched = self.plan.matcher.matches(text);
         let is_match = !matched.is_empty();
@@ -190,13 +229,12 @@ impl Scanner {
     fn line(&mut self, bytes: &[u8], k8s_times: bool) {
         let text = String::from_utf8_lossy(bytes);
         let text = text.trim_end_matches('\r');
-        if k8s_times {
-            if let Some((stamp, rest)) = text.split_once(' ') {
-                if let Ok(t) = DateTime::parse_from_rfc3339(stamp) {
-                    self.feed(Some(t.with_timezone(&Utc)), rest);
-                    return;
-                }
-            }
+        if k8s_times
+            && let Some((stamp, rest)) = text.split_once(' ')
+            && let Ok(t) = DateTime::parse_from_rfc3339(stamp)
+        {
+            self.feed(Some(t.with_timezone(&Utc)), rest);
+            return;
         }
         self.feed(None, text);
     }
@@ -255,6 +293,7 @@ impl Scanner {
         if let Some(f) = failure {
             out.warnings.push(mask(&f).into_owned());
         }
+        out.side = self.side;
         out.status = if out.match_count == 0 {
             if failed { SourceStatus::Incomplete } else { SourceStatus::NotSeen }
         } else if error_on_match {
@@ -294,6 +333,7 @@ mod tests {
             max_bytes: 1 << 20,
             now: Utc::now(),
             cancel: CancellationToken::new(),
+            sides: Vec::new(),
         })
     }
 

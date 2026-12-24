@@ -1,0 +1,28 @@
+{
+  "name": "Sample checkout",
+  "description": "Matches the built-in mock data: a checkout that reaches the database and times out.",
+  "burst_seconds": 2,
+  "hops": [
+    { "code": "1", "name": "Request received", "service": "frontend" },
+    { "code": "2", "name": "Backend processing", "service": "backend", "message": "Processing" },
+    { "code": "3", "name": "Legacy order service", "service": "api\\.log" },
+    { "code": "4", "name": "Payment", "service": "payment" },
+    { "code": "5", "name": "Database write", "service": "database" },
+    { "code": "6", "name": "Backend result", "service": "backend" },
+    { "code": "7", "name": "Background job", "service": "worker", "optional": true },
+    { "code": "8", "name": "Order created", "service": "order-" }
+  ],
+  "outcomes": [
+    { "pattern": "Request received", "label": "received" },
+    { "pattern": "Request sent to (\\w+)", "label": "sent to $1" },
+    { "pattern": "Validation successful", "label": "card validated" },
+    { "pattern": "timed out after (\\d+) ms", "label": "timed out after $1 ms" },
+    { "pattern": "HTTP (5\\d\\d) from (\\w+)", "label": "HTTP $1 from $2" },
+    { "pattern": "conn_timeout", "label": "gateway slow" }
+  ],
+  "rules": [
+    { "status": "failed: database timeout", "level": "error", "when": [ { "hop": "6", "pattern": "timed out" } ] },
+    { "note": "The bank gateway was slow during payment.", "level": "warning", "when": [ { "hop": "4", "pattern": "conn_timeout" } ] },
+    { "status": "order created", "level": "ok", "when": [ { "hop": "8" } ] }
+  ]
+}

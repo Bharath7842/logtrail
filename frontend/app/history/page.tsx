@@ -24,7 +24,7 @@ function Screen() {
                 <Td>{h.result_summary.errors}</Td>
                 <Td>{h.result_summary.matches}</Td>
                 <Td className="text-right whitespace-nowrap">
-                  <Button size="sm" variant="outline" asChild><a href={`/search/?result=${h.id}`}>Open</a></Button>{" "}
+                  <Button size="sm" variant="outline" asChild><a href={`/trace/?result=${h.id}`}>Open</a></Button>{" "}
                   <Button size="sm" variant="ghost" asChild><a href={`/api/search/export/${h.id}?format=txt`}>TXT</a></Button>
                 </Td>
               </tr>

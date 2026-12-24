@@ -22,7 +22,17 @@ export type Results = {
     related_ids: { name: string; value: string; count: number }[];
   };
   warnings: string[];
+  trace?: Trace;
 };
+export type TraceRow = { timestamp: string | null; code: string; hop: string; service: string; outcome: string; error: boolean; source: number; line_no: number };
+export type Trace = { flow: string; status: string; level: string; notes: { level: string; text: string }[]; rows: TraceRow[]; missing: string[] };
+export type Flow = {
+  name: string; description?: string; applies_when?: string; burst_seconds: number;
+  hops: { code: string; name: string; service: string; message?: string; exclude?: string; optional?: boolean; priority?: boolean; skipped_if?: string[]; near?: { find: string; within_seconds: number; anchors: string[] } }[];
+  outcomes: { pattern: string; label: string }[];
+  rules: unknown[];
+};
+export type SavedFlow = { id: string; flow: Flow };
 export type Progress = { done: number; total: number; current: string; matches: number; finished: boolean; error: string | null };
 
 export function sourceName(s: Source) {

@@ -68,7 +68,7 @@ pub fn correlate(sources: &[SourceResult], searched: &[String]) -> Correlation {
     events.sort_by_key(|e| (e.timestamp.is_none(), e.timestamp));
     events.truncate(2000);
     let mut related_ids: Vec<RelatedId> = related.into_iter().map(|((name, value), count)| RelatedId { name, value, count }).collect();
-    related_ids.sort_by(|a, b| b.count.cmp(&a.count));
+    related_ids.sort_by_key(|r| std::cmp::Reverse(r.count));
     related_ids.truncate(20);
     let mut not_seen: Vec<String> = sources
         .iter()

@@ -154,7 +154,10 @@ pub async fn execute(State(state): State<AppState>, user: User, Json(req): Json<
     }
     user.namespaces_within(&req.namespaces).map_err(|e| AppError::BadRequest(e.to_string()))?;
     let cancel = CancellationToken::new();
-    let plan = parallel_search::build_plan(&state, &req, cancel.clone())
+    let flows = parallel_search::flows_for(&state, &req.flow)
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let plan = parallel_search::build_plan(&state, &req, cancel.clone(), &flows)
         .await
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     let id = Uuid::new_v4();
@@ -180,7 +183,7 @@ pub async fn execute(State(state): State<AppState>, user: User, Json(req): Json<
     }
     audit(&state.db, &user.username, "search", &req.value.replace('\n', ", ")).await;
     tokio::spawn(async move {
-        let outcome = parallel_search::execute(state.clone(), user.clone(), req.clone(), id, plan, tx.clone()).await;
+        let outcome = parallel_search::execute(state.clone(), user.clone(), req.clone(), id, plan, flows, tx.clone()).await;
         let error = match outcome {
             Ok(results) => {
                 let saved = history::save(&state.db, user.id, &req, &results).await;

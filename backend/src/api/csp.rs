@@ -27,7 +27,7 @@ fn inline_scripts(html: &str) -> Vec<String> {
         rest = &rest[open + 1..];
         let Some(end) = rest.find("</script>") else { break };
         if !tag.contains(" src=") && end > 0 {
-            out.push(format!("'sha256-{}'", STANDARD.encode(Sha256::digest(rest[..end].as_bytes()))));
+            out.push(format!("'sha256-{}'", STANDARD.encode(Sha256::digest(&rest.as_bytes()[..end]))));
         }
         rest = &rest[end + 9..];
     }

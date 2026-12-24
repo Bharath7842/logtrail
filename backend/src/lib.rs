@@ -13,3 +13,4 @@ pub mod search;
 pub mod sources;
 pub mod state;
 pub mod storage;
+pub mod trace;

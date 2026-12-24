@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// (namespace, pod, deployment, hash, containers, node, restarts)
+#[allow(clippy::type_complexity)]
 const PODS: &[(&str, &str, &str, &str, &[&str], &str, i32)] = &[
     ("shop", "frontend-7f8d9c-x2k4p", "frontend", "7f8d9c", &["app"], "node-a", 0),
     ("shop", "backend-6d4c8b-q9w1z", "backend", "6d4c8b", &["app"], "node-a", 0),

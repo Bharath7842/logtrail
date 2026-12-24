@@ -6,6 +6,7 @@ use crate::error::{AppError, AppResult};
 use crate::search::parallel_search::{Progress, SearchResults};
 use crate::sources::server::Server;
 use crate::storage::database::{Db, list_from, parse_id};
+use crate::trace::Flow;
 use anyhow::Context;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
@@ -167,6 +168,14 @@ impl AppState {
             .fetch_all(&self.db)
             .await?;
         Ok(rows.into_iter().map(SearchRule::from).collect())
+    }
+
+    pub async fn flows(&self) -> anyhow::Result<Vec<(Uuid, Flow)>> {
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, definition FROM flows ORDER BY name").fetch_all(&self.db).await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, d)| Some((parse_id(&id), serde_json::from_str(&d).ok()?)))
+            .collect())
     }
 
     pub async fn custom_detection_rules(&self) -> anyhow::Result<Vec<DetectionRule>> {

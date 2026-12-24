@@ -1,8 +1,8 @@
 # logtrail
 
-Follow one ID across your logs. Type a transaction ID, request ID or any text, and logtrail searches
-Kubernetes pods on **AWS, Azure, GCP and Oracle Cloud** and log files on **any Linux server**, shows the
-lines around each match, flags errors, and puts the events on one timeline.
+Follow one ID across your logs. Type a transaction ID, request ID or any text, press **Trace**, and
+logtrail shows which services it went through, hop by hop, and where it failed or stopped. It reads
+Kubernetes pods on **AWS, Azure, GCP and Oracle Cloud** and log files on **any Linux server**.
 
 Rust (Axum) backend, Next.js + shadcn screens, SQLite or Postgres. No AI and no Python.
 
@@ -22,6 +22,50 @@ docker login ghcr.io             # needed while the repository is private (token
 docker run -d --name logtrail -p 127.0.0.1:8080:8080 -v logtrail-data:/data ghcr.io/bharath7842/logtrail:latest
 docker logs logtrail
 ```
+
+## Trace a transaction
+
+1. Pick the log source: **Kubernetes pods** (cluster, namespace, pods) or **Server log files**.
+2. Type the ID and the time range: **Since** 1 hour to 7 days ago, or **Around a time** (UTC) plus or minus some hours.
+3. Press **Trace**. You get a status, one row per hop (time, hop, pod, outcome), the hops with no lines,
+   the raw lines, and the lines within 2 seconds of any row you click.
+
+**No sample data needed to learn it:** press **Try it with sample data** on the Trace screen.
+
+### AWS profiles from your machine
+
+To pick your own AWS CLI profiles (including temporary ones from a single sign-on tool) on the Trace screen,
+share the folder with the container, read only:
+
+```bash
+docker run -d --name logtrail -p 127.0.0.1:8080:8080 -v logtrail-data:/data \
+  -v ~/.aws:/home/logtrail/.aws:ro ghcr.io/bharath7842/logtrail:latest
+```
+
+With compose, add `- ~/.aws:/home/logtrail/.aws:ro` under `volumes`. The container runs as user 10001,
+so on a Linux host that user must be able to read the files. When a temporary sign-in expires, sign in
+again on your machine and press **Refresh pods**.
+
+## Flows: teach it your own hops
+
+A flow is the path a request should take in your system. It is data, not code, so the same app works for
+any project. Without one, logtrail lists the services that logged the ID, in time order.
+
+- **Fastest way:** trace a good transaction with **Flow: No flow**, then press **Save as flow**.
+- **Edit** on the **Flows** screen: a hop has a code, a name, a pod or file pattern and an optional message pattern.
+- **Edit as JSON** for the rest. **Import** and **Export** share flows between installs.
+
+| JSON field | Meaning |
+|---|---|
+| `applies_when` | pattern; the flow is picked automatically only for IDs whose lines match it |
+| `hops[].service`, `message`, `exclude` | patterns for the pod or file name and the line |
+| `hops[].optional`, `skipped_if` | do not report the hop as missing (always, or when another hop was seen) |
+| `hops[].near` | for services that do not log the ID: `find` lines within `within_seconds` of the `anchors` hops |
+| `outcomes[]` | `pattern` and `label` (use `$1` for the captured text) to show short outcomes |
+| `rules[]` | `status` or `note`, `level` (`ok`, `warning`, `error`), `when` and `unless` conditions; the first matching status wins |
+| `burst_seconds` | lines of one hop this close together become one row |
+
+`backend/src/trace/sample_flow.json` is a complete example.
 
 ## Try it
 
@@ -73,6 +117,7 @@ The compose file listens on your own machine only. Put HTTPS in front before oth
 
 ## Limits
 
+- A hop with no lines is not proof of failure: the logs may have rotated or the window may be too narrow.
 - Kubernetes keeps only recent container logs (and one previous run). Older logs need a log store such as
   Loki or OpenSearch, which logtrail does not connect to yet.
 - Plain servers must be Linux or Unix. Text logs only (`.gz` is unpacked). Wildcards work in file names, not folders.
