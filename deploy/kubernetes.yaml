@@ -1,0 +1,68 @@
+# Run logtrail as a pod. Before applying, create its secret with your own values:
+#   kubectl create namespace logtrail
+#   kubectl -n logtrail create secret generic logtrail \
+#     --from-literal=APP_SECRET_KEY="$(openssl rand -hex 32)" \
+#     --from-literal=APP_ADMIN_PASSWORD='choose-a-long-password'
+# For Postgres, add --from-literal=DATABASE_URL='postgres://user:password@host:5432/logtrail'
+# To search this cluster: Clouds -> Add -> Kubeconfig, and leave every field empty.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: logtrail, namespace: logtrail }
+---
+# Read-only: list pods, nodes, namespaces and read pod logs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: logtrail-read }
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "namespaces", "nodes"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: logtrail-read }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: logtrail-read }
+subjects:
+  - { kind: ServiceAccount, name: logtrail, namespace: logtrail }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: logtrail-data, namespace: logtrail }
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources: { requests: { storage: 2Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: logtrail, namespace: logtrail }
+spec:
+  # Search progress is held in memory, so run one copy.
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: logtrail } }
+  template:
+    metadata: { labels: { app: logtrail } }
+    spec:
+      serviceAccountName: logtrail
+      securityContext: { fsGroup: 10001, runAsNonRoot: true, runAsUser: 10001 }
+      containers:
+        - name: logtrail
+          image: ghcr.io/bharath7842/logtrail:latest
+          ports: [{ containerPort: 8080 }]
+          envFrom: [{ secretRef: { name: logtrail } }]
+          volumeMounts: [{ name: data, mountPath: /data }]
+          readinessProbe: { httpGet: { path: /, port: 8080 } }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 1Gi }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: logtrail-data }
+---
+# No public address. Reach it with:  kubectl -n logtrail port-forward svc/logtrail 8080:80
+apiVersion: v1
+kind: Service
+metadata: { name: logtrail, namespace: logtrail }
+spec:
+  selector: { app: logtrail }
+  ports: [{ port: 80, targetPort: 8080 }]

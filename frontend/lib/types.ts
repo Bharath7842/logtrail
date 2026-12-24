@@ -1,0 +1,30 @@
+export type User = { id: string; username: string; role: string; allowed_clusters: string[] | null; allowed_namespaces: string[] | null; allowed_servers: string[] | null };
+export type Cluster = { id: string; cluster_name: string; connection_status: string; provider: string; connection: string };
+export type Container = { name: string; image: string; restarts: number; state: string };
+export type Pod = { id: string; name: string; namespace: string; node: string; status: string; workload: string; containers: Container[]; restarts: number; labels: Record<string, string> };
+export type PodConfig = { cluster_id: string; workload_reference: string; display_name: string; serial_number: number; sort_order: number; group_name: string; enabled: boolean; search_configuration: { keywords: string[] } };
+export type Server = { id: string; name: string; kind: string; host: string; port: number; username: string; key_path: string; has_key: boolean; log_paths: string[]; utc_offset: string };
+
+export type Detection = { classification: string; severity: string; rule: string };
+export type Line = { line_no: number; timestamp: string | null; original: string; display: string; is_match: boolean; matched: string[]; detections: Detection[] };
+export type Status = "ERROR" | "WARNING" | "NO_ERROR_SEEN" | "NOT_SEEN" | "INCOMPLETE";
+export type Source = {
+  kind: string; cluster: string; namespace: string; pod: string; display_name: string; container: string; node: string; serial: number; previous: boolean;
+  status: Status; match_count: number; error_count: number; lines_scanned: number; blocks: Line[][]; keywords: { keyword: string; found: boolean }[]; warnings: string[];
+};
+export type Results = {
+  id: string; searched: string[]; started: string; finished: string; cancelled: boolean; cluster: string;
+  summary: { sources: number; sources_with_matches: number; errors: number; warnings: number; incomplete: number; matches: number };
+  sources: Source[];
+  correlation: {
+    events: { timestamp: string | null; source: number; label: string; container: string; message: string; classification: string | null }[];
+    not_seen: string[];
+    related_ids: { name: string; value: string; count: number }[];
+  };
+  warnings: string[];
+};
+export type Progress = { done: number; total: number; current: string; matches: number; finished: boolean; error: string | null };
+
+export function sourceName(s: Source) {
+  return `${s.display_name || s.pod}${s.previous ? " (previous run)" : ""}`;
+}

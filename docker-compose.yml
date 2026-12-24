@@ -1,0 +1,16 @@
+# SQLite in a volume. Start: docker compose up -d --build   First password: docker compose logs logtrail
+services:
+  logtrail:
+    build: .
+    image: ghcr.io/bharath7842/logtrail:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-}
+    volumes:
+      - logtrail-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+volumes:
+  logtrail-data:

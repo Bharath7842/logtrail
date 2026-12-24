@@ -1,0 +1,20 @@
+# Postgres instead of SQLite:
+#   POSTGRES_PASSWORD=... APP_SECRET_KEY=... docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+services:
+  logtrail:
+    environment:
+      DATABASE_URL: postgres://logtrail:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (letters and digits)}@db:5432/logtrail
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?set APP_SECRET_KEY, 32 or more random characters}
+    depends_on:
+      - db
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: logtrail
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: logtrail
+    volumes:
+      - logtrail-db:/var/lib/postgresql/data
+volumes:
+  logtrail-db:

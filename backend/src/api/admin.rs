@@ -1,0 +1,328 @@
+//! Sign-in, users, audit, server entries and the mock data.
+use crate::auth::{self, COOKIE};
+use crate::cloud::mock;
+use crate::error::{AppError, AppResult};
+use crate::sources::server::{self, Session, check_name, check_path};
+use crate::state::{AppState, User, UserRow};
+use crate::storage::database::{audit, list_text, now_text};
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, header};
+use axum::response::IntoResponse;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use chrono::Utc;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+pub struct Login {
+    username: String,
+    password: String,
+}
+
+fn cookie(state: &AppState, value: &str, max_age: i64) -> String {
+    let secure = if state.config.secure_cookies { "; Secure" } else { "" };
+    format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")
+}
+
+pub async fn login(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Login>) -> AppResult<impl IntoResponse> {
+    if !headers.contains_key("x-requested-with") {
+        return Err(AppError::Forbidden);
+    }
+    let key = body.username.to_lowercase();
+    if let Some((n, at)) = state.failures.lock().expect("lock").get(&key) {
+        if *n >= 5 && at.elapsed().as_secs() < 60 {
+            return Err(AppError::BadRequest("Too many attempts. Wait a minute and try again.".into()));
+        }
+    }
+    let found: Option<(String, String)> = sqlx::query_as("SELECT id, password_hash FROM users WHERE username = $1")
+        .bind(body.username.clone())
+        .fetch_optional(&state.db)
+        .await?;
+    let Some((id, _)) = found.filter(|(_, hash)| auth::verify_password(&body.password, hash)) else {
+        let mut failures = state.failures.lock().expect("lock");
+        let entry = failures.entry(key).or_insert((0, std::time::Instant::now()));
+        *entry = (entry.0 + 1, std::time::Instant::now());
+        return Err(AppError::BadRequest("Wrong user name or password".into()));
+    };
+    state.failures.lock().expect("lock").remove(&key);
+    let token = auth::new_token();
+    sqlx::query("DELETE FROM sessions WHERE expires_at < $1")
+        .bind(Utc::now().timestamp())
+        .execute(&state.db)
+        .await?;
+    sqlx::query("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)")
+        .bind(auth::token_hash(&token))
+        .bind(id)
+        .bind(Utc::now().timestamp() + 43_200)
+        .execute(&state.db)
+        .await?;
+    audit(&state.db, &body.username, "sign in", "").await;
+    Ok(([(header::SET_COOKIE, cookie(&state, &token, 43_200))], Json(json!({"ok": true}))))
+}
+
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap, _user: User) -> AppResult<impl IntoResponse> {
+    if let Some(token) = auth::session_token(&headers) {
+        sqlx::query("DELETE FROM sessions WHERE token_hash = $1")
+            .bind(auth::token_hash(token))
+            .execute(&state.db)
+            .await?;
+    }
+    Ok(([(header::SET_COOKIE, cookie(&state, "", 0))], Json(json!({"ok": true}))))
+}
+
+pub async fn me(user: User) -> Json<User> {
+    Json(user)
+}
+
+#[derive(Deserialize)]
+pub struct PasswordChange {
+    current: String,
+    new: String,
+}
+
+pub async fn change_password(State(state): State<AppState>, headers: HeaderMap, user: User, Json(body): Json<PasswordChange>) -> AppResult<Json<Value>> {
+    let (hash,): (String,) = sqlx::query_as("SELECT password_hash FROM users WHERE id = $1")
+        .bind(user.id.to_string())
+        .fetch_one(&state.db)
+        .await?;
+    if !auth::verify_password(&body.current, &hash) {
+        return Err(AppError::BadRequest("The current password is wrong".into()));
+    }
+    let hash = auth::hash_password(&body.new).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
+        .bind(hash)
+        .bind(user.id.to_string())
+        .execute(&state.db)
+        .await?;
+    // Sign out every other session of this user.
+    let keep = auth::session_token(&headers).map(auth::token_hash).unwrap_or_default();
+    sqlx::query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2")
+        .bind(user.id.to_string())
+        .bind(keep)
+        .execute(&state.db)
+        .await?;
+    audit(&state.db, &user.username, "change password", "").await;
+    Ok(Json(json!({"ok": true})))
+}
+
+pub async fn users(State(state): State<AppState>, user: User) -> AppResult<Json<Vec<User>>> {
+    user.require_admin()?;
+    let rows: Vec<UserRow> = sqlx::query_as("SELECT id, username, role, allowed_clusters, allowed_namespaces, allowed_servers FROM users ORDER BY username")
+        .fetch_all(&state.db)
+        .await?;
+    Ok(Json(rows.into_iter().map(User::from).collect()))
+}
+
+#[derive(Deserialize)]
+pub struct NewUser {
+    username: String,
+    password: String,
+    role: String,
+    allowed_clusters: Option<Vec<Uuid>>,
+    allowed_namespaces: Option<Vec<String>>,
+    allowed_servers: Option<Vec<Uuid>>,
+}
+
+pub async fn create_user(State(state): State<AppState>, user: User, Json(new): Json<NewUser>) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    if !["admin", "viewer"].contains(&new.role.as_str()) || new.username.trim().is_empty() {
+        return Err(AppError::BadRequest("Give a user name and a role of admin or viewer".into()));
+    }
+    let hash = auth::hash_password(&new.password).map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO users (id, username, password_hash, role, allowed_clusters, allowed_namespaces, allowed_servers) VALUES ($1,$2,$3,$4,$5,$6,$7)")
+        .bind(id.to_string())
+        .bind(new.username.trim().to_string())
+        .bind(hash)
+        .bind(new.role.clone())
+        .bind(list_text(&new.allowed_clusters))
+        .bind(list_text(&new.allowed_namespaces))
+        .bind(list_text(&new.allowed_servers))
+        .execute(&state.db)
+        .await
+        .map_err(|_| AppError::BadRequest("That user name is taken".into()))?;
+    audit(&state.db, &user.username, "add user", &new.username).await;
+    Ok(Json(json!({ "id": id })))
+}
+
+pub async fn delete_user(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    if id == user.id {
+        return Err(AppError::BadRequest("You can't delete your own account".into()));
+    }
+    sqlx::query("DELETE FROM users WHERE id = $1").bind(id.to_string()).execute(&state.db).await?;
+    audit(&state.db, &user.username, "delete user", &id.to_string()).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+pub async fn audit_log(State(state): State<AppState>, user: User) -> AppResult<Json<Vec<Value>>> {
+    user.require_admin()?;
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as("SELECT username, action, detail, at FROM audit_log ORDER BY at DESC LIMIT 200")
+        .fetch_all(&state.db)
+        .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(username, action, detail, at)| json!({"username": username, "action": action, "detail": detail, "at": at}))
+            .collect(),
+    ))
+}
+
+pub async fn servers(State(state): State<AppState>, user: User) -> AppResult<Json<Vec<Value>>> {
+    let rows = server::all(&state.db).await?;
+    Ok(Json(
+        rows.into_iter()
+            .filter(|s| user.can_server(s.id))
+            .map(|s| {
+                json!({"id": s.id, "name": s.name, "kind": s.kind, "host": s.host, "port": s.port, "username": s.username,
+            "key_path": s.key_path, "has_key": s.key_encrypted.is_some(), "log_paths": s.log_paths, "utc_offset": s.utc_offset})
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct NewServer {
+    name: String,
+    kind: String,
+    #[serde(default)]
+    host: String,
+    port: Option<i32>,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    key_path: String,
+    #[serde(default)]
+    private_key: String,
+    log_paths: Vec<String>,
+    #[serde(default)]
+    utc_offset: String,
+}
+
+pub async fn create_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    let bad = |e: anyhow::Error| AppError::BadRequest(e.to_string());
+    let paths: Vec<String> = new.log_paths.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+    if new.name.trim().is_empty() || paths.is_empty() {
+        return Err(AppError::BadRequest("Give the server a name and at least one log path".into()));
+    }
+    for p in &paths {
+        check_path(p).map_err(bad)?;
+    }
+    match new.kind.as_str() {
+        "ssh" => {
+            check_name(new.host.trim(), "Host").map_err(bad)?;
+            check_name(new.username.trim(), "User name").map_err(bad)?;
+        }
+        "local" => {}
+        _ => return Err(AppError::BadRequest("Kind must be ssh or local".into())),
+    }
+    let offset = if new.utc_offset.trim().is_empty() {
+        "+00:00".to_string()
+    } else {
+        new.utc_offset.trim().to_string()
+    };
+    if crate::search::timestamps::parse_offset(&offset).is_none() {
+        return Err(AppError::BadRequest("Time zone must look like +05:30".into()));
+    }
+    let port = new.port.unwrap_or(22);
+    if !(1..=65535).contains(&port) {
+        return Err(AppError::BadRequest("Port must be between 1 and 65535".into()));
+    }
+    let key = if new.private_key.trim().is_empty() {
+        String::new()
+    } else {
+        STANDARD.encode(state.vault.seal(new.private_key.trim().as_bytes())?)
+    };
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO servers (id, name, kind, host, port, username, key_path, key_encrypted, log_paths, utc_offset) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+    )
+    .bind(id.to_string())
+    .bind(new.name.trim().to_string())
+    .bind(new.kind.clone())
+    .bind(new.host.trim().to_string())
+    .bind(i64::from(port))
+    .bind(new.username.trim().to_string())
+    .bind(new.key_path.trim().to_string())
+    .bind(key)
+    .bind(serde_json::to_string(&paths).map_err(anyhow::Error::from)?)
+    .bind(offset)
+    .execute(&state.db)
+    .await?;
+    audit(&state.db, &user.username, "add server", &format!("{} {}", new.name, paths.join(" "))).await;
+    Ok(Json(json!({ "id": id })))
+}
+
+pub async fn delete_server(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    sqlx::query("DELETE FROM servers WHERE id = $1").bind(id.to_string()).execute(&state.db).await?;
+    audit(&state.db, &user.username, "delete server", &id.to_string()).await;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// Connects and lists the files the configured paths match.
+pub async fn test_server(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    if !user.can_server(id) {
+        return Err(AppError::Forbidden);
+    }
+    let server = server::find(&state.db, id).await?.ok_or(AppError::NotFound)?;
+    let session = Session::open(&server, state.server_key(&server)?, &state.config.data_dir).await?;
+    let (files, warnings) = session.files().await?;
+    Ok(Json(json!({ "files": files, "warnings": warnings })))
+}
+
+/// Adds a mock cluster and a mock server so every screen can be tried without a cloud account.
+pub async fn load_mock(State(state): State<AppState>, user: User) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    let folder = mock::write_server_logs(&state.config.data_dir).await?;
+    let found: Option<(String,)> =
+        sqlx::query_as("SELECT c.id FROM clusters c JOIN cloud_connections cc ON cc.id = c.connection_id WHERE cc.provider = 'mock' LIMIT 1")
+            .fetch_optional(&state.db)
+            .await?;
+    let cluster_id = match found {
+        Some((id,)) => id,
+        None => {
+            let (connection, cluster) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+            sqlx::query("INSERT INTO cloud_connections (id, name, provider, created_at) VALUES ($1, 'Mock cloud', 'mock', $2)")
+                .bind(connection.clone())
+                .bind(now_text())
+                .execute(&state.db)
+                .await?;
+            sqlx::query("INSERT INTO clusters (id, connection_id, cluster_name, connection_status) VALUES ($1, $2, 'mock-cluster', 'connected')")
+                .bind(cluster.clone())
+                .bind(connection)
+                .execute(&state.db)
+                .await?;
+            let (rules,): (i64,) = sqlx::query_as("SELECT count(*) FROM search_rules").fetch_one(&state.db).await?;
+            if rules == 0 {
+                for (from, to) in [
+                    ("txnId", "Transaction ID"),
+                    ("conn_timeout", "CONNECTION TIMEOUT"),
+                    ("connection refused", "CONNECTION FAILURE"),
+                ] {
+                    sqlx::query("INSERT INTO search_rules (id, search_text, replacement_text) VALUES ($1, $2, $3)")
+                        .bind(Uuid::new_v4().to_string())
+                        .bind(from.to_string())
+                        .bind(to.to_string())
+                        .execute(&state.db)
+                        .await?;
+                }
+            }
+            cluster
+        }
+    };
+    let server: Option<(String,)> = sqlx::query_as("SELECT id FROM servers WHERE name = 'Mock server'")
+        .fetch_optional(&state.db)
+        .await?;
+    if server.is_none() {
+        sqlx::query("INSERT INTO servers (id, name, kind, log_paths) VALUES ($1, 'Mock server', 'local', $2)")
+            .bind(Uuid::new_v4().to_string())
+            .bind(serde_json::to_string(&[format!("{}/*.log", folder.display())]).map_err(anyhow::Error::from)?)
+            .execute(&state.db)
+            .await?;
+    }
+    audit(&state.db, &user.username, "load mock data", "").await;
+    Ok(Json(json!({ "cluster_id": cluster_id })))
+}
