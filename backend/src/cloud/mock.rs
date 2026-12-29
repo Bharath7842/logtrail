@@ -36,23 +36,15 @@ const PODS: &[(&str, &str, &str, &str, &[&str], &str, i32)] = &[
 
 /// The sample MNP project: the five porting pods in the order a porting moves, with a script each.
 pub const MNP_PROJECT: &[(&str, &str, &str)] = &[
-    ("mnp/Deployment/mnp-intake", "Intake", "User @user sent port request @id for @msisdn"),
-    (
-        "mnp/Deployment/mnp-donor-operator",
-        "Donor operator",
-        "Donor @donor gave UPC @upc and answered @answer",
-    ),
-    (
-        "mnp/Deployment/mnp-clearinghouse",
-        "Clearing house",
-        "Clearing house set the port window to @window",
-    ),
+    ("mnp/Deployment/mnp-intake", "Intake", "Port request @portid received"),
+    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "Donor operator checked @portid"),
+    ("mnp/Deployment/mnp-clearinghouse", "Clearing house", "Clearing house forwarded @portid"),
     (
         "mnp/Deployment/mnp-recipient-operator",
         "Recipient operator",
-        "Recipient @recipient opened order @order, result @result",
+        "Recipient operator handled @portid",
     ),
-    ("mnp/Deployment/mnp-network", "Network", "Number routing moved to @lrn"),
+    ("mnp/Deployment/mnp-network", "Network", "Number routing updated for @portid"),
 ];
 
 /// (seconds ago, text)

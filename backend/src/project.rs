@@ -65,46 +65,15 @@ pub fn short_name(workload: &str) -> String {
     workload.rsplit('/').next().unwrap_or(workload).to_string()
 }
 
-static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@([A-Za-z_][A-Za-z0-9_.-]*)").unwrap());
+static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@[A-Za-z_][A-Za-z0-9_]*").unwrap());
 
-/// The value of `key=...`, `key: ...` or `"key":"..."` in a line, ignoring case.
-fn field(line: &str, key: &str) -> Option<String> {
-    let re = Regex::new(&format!(r#"(?i)["']?\b{}["']?\s*(?:=|:)\s*["']?([^\s"',;}}\]]+)"#, regex::escape(key))).ok()?;
-    re.captures(line).map(|c| c[1].to_string())
-}
-
-/// Fills a script. @id is what was searched, @time the line's time, @count the matching lines and @line
-/// the line as shown; any other @name is that field of the raw lines. When no line has it, a name ending in
-/// "id" shows what was searched and any other shows "-".
-pub fn render(script: &str, line: &str, searched: &str, time: Option<DateTime<Utc>>, count: u64) -> String {
-    render_from(script, line, &[line], searched, time, count)
-}
-
-/// `shown` has the replace rules applied; fields are read from the `raw` lines, earliest first,
-/// so a sentence can take values that the pod logged on different lines.
-pub fn render_from(script: &str, shown: &str, raw: &[&str], searched: &str, time: Option<DateTime<Utc>>, count: u64) -> String {
-    let line = shown;
+/// Fills a script: every @word becomes the searched ID, like "Port request @portid received".
+/// An empty script shows the log line itself.
+pub fn render(script: &str, line: &str, searched: &str) -> String {
     if script.trim().is_empty() {
         return line.split_whitespace().collect::<Vec<_>>().join(" ");
     }
-    PLACEHOLDER
-        .replace_all(script, |c: &regex::Captures| {
-            let key = c[1].trim_end_matches(['.', '-']);
-            let rest = &c[1][key.len()..];
-            let value = match key.to_lowercase().as_str() {
-                "id" | "search" => searched.to_string(),
-                "time" => time.map(|t| t.format("%H:%M:%S").to_string()).unwrap_or_default(),
-                "date" => time.map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default(),
-                "count" => count.to_string(),
-                "line" => line.split_whitespace().collect::<Vec<_>>().join(" "),
-                lower => raw.iter().find_map(|r| field(r, key)).unwrap_or_else(|| {
-                    // "@portid" reads as the searched ID even when the line names it otherwise.
-                    if lower.ends_with("id") { searched.to_string() } else { "-".to_string() }
-                }),
-            };
-            format!("{value}{rest}")
-        })
-        .into_owned()
+    PLACEHOLDER.replace_all(script, regex::NoExpand(searched)).into_owned()
 }
 
 /// One sentence per project pod, in the project's order, from the first matching line of that pod.
@@ -129,14 +98,7 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
                         workload: p.workload.clone(),
                         found: true,
                         error: found.iter().any(|(_, l)| l.detections.iter().any(|d| d.severity != "low")),
-                        text: render_from(
-                            &p.script,
-                            &l.display,
-                            &found.iter().map(|(_, x)| x.original.as_str()).collect::<Vec<_>>(),
-                            &searched,
-                            l.timestamp,
-                            found.len() as u64,
-                        ),
+                        text: render(&p.script, &l.display, &searched),
                         timestamp: l.timestamp,
                         count: found.len() as u64,
                         source: Some(*source),
@@ -199,27 +161,10 @@ mod tests {
 
     #[test]
     fn fills_the_script() {
-        let t = Utc.with_ymd_and_hms(2026, 12, 29, 5, 30, 1).single();
-        let line = r#"2026-12-29 05:30:01 INFO user=1001 portingId=PRT-77 "msisdn":"919800000001" done"#;
-        assert_eq!(
-            render("User @user sent request for @portid at @time", line, "PRT-77", t, 1),
-            "User 1001 sent request for PRT-77 at 05:30:01"
-        );
-        assert_eq!(render("Number @msisdn, @count line.", line, "PRT-77", t, 2), "Number 919800000001, 2 line.");
-        assert_eq!(render("", "  a   b ", "x", None, 1), "a b");
-        assert_eq!(
-            render("Window @window, order @orderId", "nothing here", "PRT-9", None, 1),
-            "Window -, order PRT-9"
-        );
-        // Values can come from different lines of the same pod.
-        let raws = [
-            "UPC issued portingId=PRT-1 upc=UPC8842 donor=Airtel",
-            "Port approved portingId=PRT-1 answer=ACCEPT",
-        ];
-        assert_eq!(
-            render_from("Donor @donor gave UPC @upc and answered @answer", raws[0], &raws, "PRT-1", None, 2),
-            "Donor Airtel gave UPC UPC8842 and answered ACCEPT"
-        );
+        assert_eq!(render("Port request @portid received", "any line", "PRT-77"), "Port request PRT-77 received");
+        assert_eq!(render("@id done, @id.", "x", "PRT-1"), "PRT-1 done, PRT-1.");
+        assert_eq!(render("Cost $1 for @id", "x", "A$2"), "Cost $1 for A$2");
+        assert_eq!(render("", "  a   b ", "x"), "a b");
     }
 
     #[test]
@@ -248,7 +193,7 @@ mod tests {
                 ProjectPod {
                     workload: "mnp/Deployment/intake".into(),
                     name: "Intake".into(),
-                    script: "Request @id from user @user".into(),
+                    script: "Request @id received".into(),
                 },
                 ProjectPod {
                     workload: "mnp/Deployment/network".into(),
@@ -258,18 +203,16 @@ mod tests {
                 ProjectPod {
                     workload: "mnp/Deployment/donor".into(),
                     name: "Donor".into(),
-                    script: "Donor said @answer".into(),
+                    script: "Donor answered @portid".into(),
                 },
             ],
             ..Default::default()
         };
-        let mut donor = source("mnp/Deployment/donor", "PRT-1 answer=ACCEPT", 500);
-        // A replace rule changed the shown line; the field still comes from the raw one.
-        donor.blocks[0][0].display = "PRT-1 Answer: ACCEPT".into();
+        let donor = source("mnp/Deployment/donor", "PRT-1 answer=ACCEPT", 500);
         let out = lines(&project, &[donor, source("mnp/Deployment/intake", "got PRT-1 user=1001", 0)]);
         assert_eq!(out.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Intake", "network", "Donor"]);
-        assert_eq!(out[0].text, "Request PRT-1 from user 1001");
+        assert_eq!(out[0].text, "Request PRT-1 received");
         assert!(!out[1].found);
-        assert_eq!(out[2].text, "Donor said ACCEPT");
+        assert_eq!(out[2].text, "Donor answered PRT-1");
     }
 }

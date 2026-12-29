@@ -27,7 +27,7 @@ function PodRow({ pod, n, change, remove }: { pod: ProjectPod; n: number; change
         <Input aria-label="Name" placeholder={short(pod.workload)} value={pod.name} onChange={(e) => change({ name: e.target.value })} />
         <div className="mt-1 truncate text-xs text-muted-foreground" title={pod.workload}>{pod.workload}</div>
       </div>
-      <Input aria-label="Script" placeholder="User @user sent request for @id" value={pod.script} onChange={(e) => change({ script: e.target.value })} />
+      <Input aria-label="Script" placeholder="Port request @portid received" value={pod.script} onChange={(e) => change({ script: e.target.value })} />
       <Button variant="ghost" size="icon" aria-label={`Remove ${short(pod.workload)}`} onClick={remove}><X /></Button>
     </div>
   );
@@ -94,9 +94,8 @@ function Setup({ project, clusters, onSaved, onDeleted }: { project: Project; cl
         <Button variant="outline" onClick={getPods} disabled={!draft.cluster_id || busy}><RefreshCw /> {busy ? "Getting pods…" : "Get pods"}</Button>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
-        Drag to change the order. The script is the sentence shown after a search: <b>@id</b> is what you searched, <b>@time</b> the time,
-        <b> @count</b> the lines found, and any other <b>@name</b> takes name=value from the pod's log lines. When no line has it, a name ending in "id" shows what you searched and any other shows "-".
-        An empty script shows the log line.
+        Drag to change the order. The script is the sentence shown after a search; any <b>@word</b> becomes the ID you searched,
+        like <b>Port request @portid received</b>. An empty script shows the log line.
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
         <SortableContext items={draft.pods.map((p) => p.workload)} strategy={verticalListSortingStrategy}>
