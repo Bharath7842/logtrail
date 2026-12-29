@@ -53,9 +53,7 @@ async fn main() -> anyhow::Result<()> {
     let data_dir = PathBuf::from(env("DATA_DIR").unwrap_or_else(|| "data".into()));
     tokio::fs::create_dir_all(&data_dir).await?;
     let data_dir = plain(tokio::fs::canonicalize(&data_dir).await?);
-    // SQLite URLs take forward slashes, also on Windows (sqlite://C:/logtrail/data/logtrail.db).
-    let db_url = format!("sqlite://{}/logtrail.db?mode=rwc", data_dir.display().to_string().replace('\\', "/"));
-    let db = database::connect(&env("DATABASE_URL").unwrap_or(db_url)).await?;
+    let db = database::connect(&env("DATABASE_URL").unwrap_or_else(|| database::sqlite_url(&data_dir))).await?;
     let vault = Vault::new(&match env("APP_SECRET_KEY") {
         Some(key) => key,
         None => secret_file(&data_dir.join("secret.key"))?,

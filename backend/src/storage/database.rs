@@ -6,6 +6,12 @@ use uuid::Uuid;
 
 pub type Db = AnyPool;
 
+/// The SQLite address of logtrail.db in a folder. It is written as sqlite:<path>, not sqlite://<path>:
+/// with two slashes, a Windows drive letter (C:) would be read as a host name and the file not found.
+pub fn sqlite_url(dir: &std::path::Path) -> String {
+    format!("sqlite:{}/logtrail.db?mode=rwc", dir.display().to_string().replace('\\', "/"))
+}
+
 pub async fn connect(url: &str) -> anyhow::Result<Db> {
     install_default_drivers();
     let sqlite = url.starts_with("sqlite:");
@@ -73,5 +79,32 @@ pub async fn audit(pool: &Db, username: &str, action: &str, detail: &str) {
         .await;
     if let Err(e) = r {
         tracing::error!("audit: {e}");
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::sqlite_url;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use std::path::{Path, PathBuf};
+    use std::str::FromStr;
+
+    /// The file SQLite opens, after the address goes through the same URL parsing the Any driver uses.
+    fn file(url: &str) -> PathBuf {
+        let parsed = url::Url::parse(url).unwrap();
+        SqliteConnectOptions::from_str(parsed.as_str()).unwrap().get_filename().to_path_buf()
+    }
+
+    #[test]
+    fn windows_and_unix_paths_reach_the_right_file() {
+        assert_eq!(
+            file(&sqlite_url(Path::new(r"D:\a\_temp\logtrail-data"))),
+            PathBuf::from("D:/a/_temp/logtrail-data/logtrail.db")
+        );
+        assert_eq!(
+            file(&sqlite_url(Path::new(r"C:\Users\Bharath Kumar\logtrail\data"))),
+            PathBuf::from("C:/Users/Bharath Kumar/logtrail/data/logtrail.db")
+        );
+        assert_eq!(file(&sqlite_url(Path::new("/data"))), PathBuf::from("/data/logtrail.db"));
     }
 }
