@@ -1,9 +1,18 @@
-# SQLite in a volume. Start: docker compose up -d --build   First password: docker compose logs logtrail
+# SQLite in a volume. Start: scripts/start.sh   Stop (keeps all data): scripts/stop.sh
 services:
   logtrail:
     build: .
     image: ghcr.io/bharath7842/logtrail:latest
-    restart: unless-stopped
+    # Runs only when you start it: never again by itself after a reboot or a Docker restart.
+    restart: "no"
+    # A small init passes "stop" on to logtrail, so it stops at once instead of being killed after 10 seconds.
+    init: true
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 3s
+      start_period: 60s
+      start_interval: 2s
     ports:
       - "127.0.0.1:8080:8080"
     environment:

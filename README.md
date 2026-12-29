@@ -8,9 +8,16 @@ Rust (Axum) backend, Next.js + shadcn screens, SQLite or Postgres. No AI and no 
 
 ## Start it
 
+logtrail runs only when you start it. It never starts again by itself after a reboot or a Docker restart.
+
 ```bash
-docker compose up -d --build
+scripts/start.sh   # starts it (builds the image the first time), waits until it is ready, prints the URL
+scripts/stop.sh    # stops it; every cluster, project, user and search is kept
 ```
+
+Without bash (for example in Windows PowerShell), the same two commands are `docker compose up -d --wait` and
+`docker compose stop`. If you ran an older copy that started by itself, run `scripts/start.sh` once: it replaces
+that container and keeps the data. Never use `docker compose down -v` (see *Upgrading safely*).
 
 Open http://localhost:8080 and sign in as **admin** / **logtrail-admin**. These defaults come from
 `docker-compose.yml`; set `APP_ADMIN_USER` and `APP_ADMIN_PASSWORD` before the first start to choose your own,
