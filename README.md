@@ -62,7 +62,7 @@ too. Data is kept in the `data` folder at the top of the repository, and it open
 1. **Clusters**: enter the cluster's API server endpoint, CA certificate and a read-only service-account token.
    **Connect** checks it first (reachable, certificate, token, permission to read pod logs) and saves it only when
    every check passes. The page shows the kubectl commands that make the token.
-   Or **Servers**: a Linux server over SSH (host, user name, password) and its log folders, checked the same way.
+   Or **Servers**: a Linux server over SSH (host, user, password or SSH key) and its log folders, checked the same way.
 2. **Projects**: **New project**, pick the cluster and namespace and tick any server log folders, **Get pods and log
    files**, keep the ones you need, put them in order and write a script for each step.
 3. **Trace**: pick the project and search any ID. **Edit pod order** there changes its pods and scripts.
@@ -171,8 +171,8 @@ cluster are skipped and listed. Check the steps, then **Save project**.
 
 ## Linux servers over SSH
 
-**Servers** adds a Linux server: a name, host, port, user name and password (stored encrypted), the log folders one
-per line (a folder, or a folder with a file pattern like `/var/log/order-service/*.log`) and the time zone of the log
+**Servers** adds a Linux server: a name, host, port, user name, then a password or an SSH private key with its
+passphrase if it has one (stored encrypted), the log folders one per line (a folder, or a folder with a file pattern like `/var/log/order-service/*.log`) and the time zone of the log
 times. **Connect** checks it before saving: it signs in, finds the log files and checks that grep is there. Each user
 adds their own servers and sees only those; the admin sees all of them.
 
@@ -182,16 +182,27 @@ before and after, so large logs are not copied. Nothing else runs on the server:
 with `grep`, in the configured folders only. The server's host key is remembered on the first connect (in
 `known_hosts` in the data folder) and a changed key is refused.
 
-Sign-in is by password only. The password is handed to `ssh` through logtrail itself as its password helper, so it is
-never on a command line. This needs OpenSSH 8.4 or later on the machine running logtrail (the Docker image, current
-Linux and macOS, and Windows 11 have it). Set up a user on the server like this:
+**Sign in with** picks a password or an SSH key. A key keeps working when the user's password changes, and it can be
+taken back by removing its line from `authorized_keys`. A password, or a key's passphrase, is handed to `ssh` through
+logtrail itself as its password helper, so it is never on a command line. That needs OpenSSH 8.4 or later on the
+machine running logtrail (the Docker image, current Linux and macOS, and Windows 11 have it); a key without a
+passphrase works with any version. Connect opens the key first, so a wrong or missing passphrase is named as such.
+
+Set up a user on the server like this:
 
 ```sh
 sudo useradd -m logtrail
-sudo passwd logtrail                  # the password you enter in logtrail
 sudo usermod -aG adm logtrail         # adm can read /var/log on most systems
-# Password sign-in must be on: PasswordAuthentication yes in /etc/ssh/sshd_config, then
+
+# With a password: set it, and password sign-in must be on (PasswordAuthentication yes in /etc/ssh/sshd_config)
+sudo passwd logtrail
 sudo systemctl reload sshd            # or: sudo systemctl reload ssh
+
+# With a key: make one on your computer (add -N "" for no passphrase); paste logtrail_key in logtrail
+ssh-keygen -t ed25519 -f logtrail_key -C logtrail
+# and put logtrail_key.pub on the server
+sudo -u logtrail mkdir -p -m 700 ~logtrail/.ssh
+cat logtrail_key.pub | sudo -u logtrail tee -a ~logtrail/.ssh/authorized_keys
 ```
 
 In **Download skill** and **Import JSON**, a server's log files go by `server name:log folder`, like

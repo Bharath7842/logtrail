@@ -3,7 +3,7 @@ export type Cluster = { id: string; cluster_name: string; connection_status: str
 export type Container = { name: string; image: string; restarts: number; state: string };
 export type Pod = { id: string; name: string; namespace: string; node: string; status: string; workload: string; containers: Container[]; restarts: number; labels: Record<string, string> };
 export type PodConfig = { cluster_id: string; workload_reference: string; display_name: string; serial_number: number; sort_order: number; group_name: string; enabled: boolean; search_configuration: { keywords: string[] } };
-export type Server = { id: string; name: string; kind: string; host: string; port: number; username: string; key_path: string; has_key: boolean; log_paths: string[]; utc_offset: string };
+export type Server = { id: string; name: string; kind: string; host: string; port: number; username: string; key_path: string; has_key: boolean; auth?: string; log_paths: string[]; utc_offset: string };
 
 export type Detection = { classification: string; severity: string; rule: string };
 export type Line = { line_no: number; timestamp: string | null; original: string; display: string; is_match: boolean; matched: string[]; detections: Detection[] };

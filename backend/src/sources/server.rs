@@ -37,6 +37,8 @@ struct Row {
     owner_id: String,
     #[sqlx(default)]
     auth: String,
+    #[sqlx(default)]
+    passphrase_encrypted: String,
 }
 
 impl From<Row> for Server {
@@ -54,6 +56,7 @@ impl From<Row> for Server {
             utc_offset: r.utc_offset,
             owner_id: r.owner_id,
             auth: if r.auth.is_empty() { "key".into() } else { r.auth },
+            passphrase_encrypted: STANDARD.decode(&r.passphrase_encrypted).ok().filter(|k| !k.is_empty()),
         }
     }
 }
@@ -88,12 +91,25 @@ pub struct Server {
     pub owner_id: String,
     /// "password" (sealed in key_encrypted) or "key" (servers added before passwords).
     pub auth: String,
+    /// The key's passphrase, sealed; None when the key has none.
+    pub passphrase_encrypted: Option<Vec<u8>>,
 }
 
 impl Server {
     pub fn uses_password(&self) -> bool {
         self.kind == "ssh" && self.auth == "password"
     }
+}
+
+/// ssh (and ssh-keygen) ask this program for the password or passphrase (OpenSSH 8.4 or later),
+/// so it never shows in a process list.
+fn askpass(c: &mut Command, secret: &str) {
+    let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+    c.env("SSH_ASKPASS", me)
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .env("DISPLAY", std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into()))
+        .env(ASKPASS_FLAG, "1")
+        .env(ASKPASS_SECRET, secret);
 }
 
 /// When ssh asks for the password, it runs this program again with these set, and it prints the password.
@@ -148,6 +164,10 @@ pub fn plain_ssh_error(stderr: &str, password: bool) -> String {
         "This server takes only SSH keys, not passwords. Turn on PasswordAuthentication in /etc/ssh/sshd_config on the server."
     } else if password && lower.contains("permission denied") {
         "The server did not accept this user name and password."
+    } else if lower.contains("incorrect passphrase") || lower.contains("bad passphrase") {
+        "The key's passphrase is wrong, or the key has a passphrase and none was entered."
+    } else if lower.contains("bad permissions") || lower.contains("unprotected private key") {
+        "ssh refused the key file because other accounts on this machine could read it."
     } else if lower.contains("permission denied") {
         "The server did not accept the key for this user. Check the user name, and that the public key is in ~/.ssh/authorized_keys on the server."
     } else if lower.contains("could not resolve") || lower.contains("name or service not known") || lower.contains("nodename nor servname") {
@@ -223,7 +243,8 @@ pub struct Session<'a> {
     tools: tokio::sync::OnceCell<Tools>,
     /// A key pasted into the app is written here for the life of the session only.
     temp_key: Option<PathBuf>,
-    /// Given to ssh through this program as its password helper, never on the command line.
+    /// The password, or the key's passphrase, given to ssh through this program as its password helper,
+    /// never on the command line.
     password: Option<String>,
     known_hosts: PathBuf,
     data_dir: PathBuf,
@@ -238,7 +259,8 @@ impl Drop for Session<'_> {
 }
 
 impl<'a> Session<'a> {
-    pub async fn open(server: &'a Server, key: Option<Vec<u8>>, data_dir: &std::path::Path) -> anyhow::Result<Session<'a>> {
+    /// `key` is the sealed secret opened: the password, or the private key. `passphrase` is the key's, if it has one.
+    pub async fn open(server: &'a Server, key: Option<Vec<u8>>, passphrase: Option<String>, data_dir: &std::path::Path) -> anyhow::Result<Session<'a>> {
         let mut session = Session {
             server,
             tools: tokio::sync::OnceCell::new(),
@@ -266,6 +288,19 @@ impl<'a> Session<'a> {
                 session.temp_key = Some(path);
                 file.write_all(&key).await?;
                 file.flush().await?;
+                drop(file);
+                // Windows' ssh refuses a key file that other accounts may read.
+                #[cfg(windows)]
+                {
+                    let me = std::env::var("USERNAME").unwrap_or_default();
+                    let _ = Command::new("icacls")
+                        .arg(&path)
+                        .args(["/inheritance:r", "/grant:r"])
+                        .arg(format!("{me}:F"))
+                        .output()
+                        .await;
+                }
+                session.password = passphrase.filter(|p| !p.is_empty());
             }
         }
         Ok(session)
@@ -274,23 +309,21 @@ impl<'a> Session<'a> {
     fn ssh(&self, remote: String) -> Command {
         let mut c = Command::new("ssh");
         if let Some(password) = &self.password {
-            // ssh asks this program for the password (OpenSSH 8.4 or later), so it never shows in a process list.
-            let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-            c.env("SSH_ASKPASS", me)
-                .env("SSH_ASKPASS_REQUIRE", "force")
-                .env("DISPLAY", std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into()))
-                .env(ASKPASS_FLAG, "1")
-                .env(ASKPASS_SECRET, password);
-            c.args([
-                "-o",
-                "BatchMode=no",
-                "-o",
-                "PreferredAuthentications=password,keyboard-interactive",
-                "-o",
-                "PubkeyAuthentication=no",
-                "-o",
-                "NumberOfPasswordPrompts=1",
-            ]);
+            askpass(&mut c, password);
+            c.args(["-o", "BatchMode=no", "-o", "NumberOfPasswordPrompts=1"]);
+            if self.server.uses_password() {
+                c.args(["-o", "PreferredAuthentications=password,keyboard-interactive", "-o", "PubkeyAuthentication=no"]);
+            } else {
+                // The helper only unlocks the key; the server is never sent a password.
+                c.args([
+                    "-o",
+                    "PreferredAuthentications=publickey",
+                    "-o",
+                    "PasswordAuthentication=no",
+                    "-o",
+                    "KbdInteractiveAuthentication=no",
+                ]);
+            }
         } else {
             c.args(["-o", "BatchMode=yes"]);
         }
@@ -332,6 +365,13 @@ impl<'a> Session<'a> {
 
     /// Signs in and runs nothing but `true`, to check the host, port, user and key.
     pub async fn check(&self) -> Check {
+        if let Some(problem) = self.key_problem().await {
+            return Check {
+                name: "Reach the server and sign in".into(),
+                ok: false,
+                message: problem,
+            };
+        }
         let run = tokio::time::timeout(std::time::Duration::from_secs(25), self.command("true", &[]).output()).await;
         let (ok, message) = match run {
             Err(_) => (false, "The server did not answer in time. A firewall or VPN may be in the way.".to_string()),
@@ -344,6 +384,35 @@ impl<'a> Session<'a> {
             ok,
             message,
         }
+    }
+
+    /// Opens the pasted key here first, so a wrong or missing passphrase is named as such
+    /// (the server only ever says "permission denied").
+    async fn key_problem(&self) -> Option<String> {
+        let key = self.temp_key.as_deref()?;
+        let mut c = Command::new("ssh-keygen");
+        c.arg("-y").arg("-f").arg(key);
+        match &self.password {
+            Some(passphrase) => {
+                askpass(&mut c, passphrase);
+            }
+            None => {
+                c.args(["-P", ""]);
+            }
+        }
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true);
+        let out = tokio::time::timeout(std::time::Duration::from_secs(10), c.output()).await.ok()?.ok()?;
+        if out.status.success() {
+            return None;
+        }
+        let err = String::from_utf8_lossy(&out.stderr).to_lowercase();
+        Some(if err.contains("passphrase") && self.password.is_some() {
+            "The key's passphrase is wrong.".into()
+        } else if err.contains("passphrase") {
+            "This key is protected by a passphrase. Enter it under Passphrase.".into()
+        } else {
+            "The private key could not be read. Paste the whole key, including the BEGIN and END lines.".into()
+        })
     }
 
     /// Whether grep runs on the server (it does on any normal Linux).

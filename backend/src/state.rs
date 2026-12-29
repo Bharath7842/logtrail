@@ -162,6 +162,14 @@ impl AppState {
         server.key_encrypted.as_deref().map(|k| self.vault.open(k)).transpose()
     }
 
+    pub fn server_passphrase(&self, server: &Server) -> anyhow::Result<Option<String>> {
+        server
+            .passphrase_encrypted
+            .as_deref()
+            .map(|k| self.vault.open(k).map(|v| String::from_utf8_lossy(&v).into_owned()))
+            .transpose()
+    }
+
     pub async fn search_rules(&self, cluster: Option<Uuid>) -> anyhow::Result<Vec<SearchRule>> {
         let rows: Vec<SearchRuleRow> = sqlx::query_as("SELECT * FROM search_rules WHERE cluster_id = '' OR cluster_id = $1 ORDER BY cluster_id, search_text")
             .bind(cluster.map(|c| c.to_string()).unwrap_or_default())

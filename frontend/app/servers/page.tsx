@@ -26,20 +26,32 @@ function CheckList({ tried }: { tried: Tried }) {
   );
 }
 
-const SETUP = `# On the server, once: a user that can read the log folders
+const SETUP: Record<string, string> = {
+  password: `# On the server, once: a user that can read the log folders
 sudo useradd -m logtrail
 sudo passwd logtrail                 # the password you enter here
 sudo usermod -aG adm logtrail        # adm can read /var/log on most systems
 
 # Password sign-in must be on in /etc/ssh/sshd_config:
 #   PasswordAuthentication yes
-sudo systemctl reload sshd           # or: sudo systemctl reload ssh`;
+sudo systemctl reload sshd           # or: sudo systemctl reload ssh`,
+  key: `# On your computer: a key just for logtrail (add -N "" for no passphrase)
+ssh-keygen -t ed25519 -f logtrail_key -C logtrail
+# logtrail_key is the private key to paste here; logtrail_key.pub goes on the server.
+
+# On the server, once: a user that can read the log folders, with that public key
+sudo useradd -m logtrail
+sudo usermod -aG adm logtrail        # adm can read /var/log on most systems
+sudo -u logtrail mkdir -p -m 700 ~logtrail/.ssh
+echo "ssh-ed25519 AAAA… logtrail" | sudo -u logtrail tee -a ~logtrail/.ssh/authorized_keys`,
+};
 
 function Screen() {
   const user = useUser();
   const admin = user.role === "admin";
   const [servers, setServers] = React.useState<(Server & { mine?: boolean })[]>([]);
   const [kind, setKind] = React.useState("ssh");
+  const [auth, setAuth] = React.useState("password");
   const [tried, setTried] = React.useState<Tried | null>(null);
   const [tests, setTests] = React.useState<{ name: string; tried: Tried } | null>(null);
   const [busy, setBusy] = React.useState("");
@@ -64,7 +76,7 @@ function Screen() {
     e.preventDefault();
     const form = e.currentTarget;
     const d = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    const body = { ...d, kind, port: d.port ? Number(d.port) : 22, log_paths: (d.log_paths || "").split("\n") };
+    const body = { ...d, kind, auth, port: d.port ? Number(d.port) : 22, log_paths: (d.log_paths || "").split("\n") };
     setTried(null);
     // Checked first; saved only when every check passes.
     act("connect", async () => {
@@ -102,10 +114,28 @@ function Screen() {
                   <Label>Port<Input name="port" type="number" defaultValue={22} /></Label>
                 </div>
                 <Label>User<Input name="username" required autoComplete="off" placeholder="logtrail" /></Label>
-                <Label>Password
-                  <Input name="password" type="password" required autoComplete="new-password" />
-                  <span className="text-xs font-normal text-muted-foreground">Stored encrypted. Only logtrail uses it, to sign in to this server.</span>
+                <Label>Sign in with
+                  <Select value={auth} onChange={(e) => { setAuth(e.target.value); setTried(null); }} data-testid="auth">
+                    <option value="password">Password</option>
+                    <option value="key">SSH key</option>
+                  </Select>
                 </Label>
+                {auth === "password" ? (
+                  <Label>Password
+                    <Input name="password" type="password" required autoComplete="new-password" />
+                    <span className="text-xs font-normal text-muted-foreground">Stored encrypted. Only logtrail uses it, to sign in to this server.</span>
+                  </Label>
+                ) : (
+                  <>
+                    <Label>Private key
+                      <Textarea name="private_key" required className="font-mono text-xs" spellCheck={false} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" />
+                      <span className="text-xs font-normal text-muted-foreground">The private key file (not the .pub one). Stored encrypted.</span>
+                    </Label>
+                    <Label>Passphrase (if the key has one)
+                      <Input name="passphrase" type="password" autoComplete="new-password" />
+                    </Label>
+                  </>
+                )}
               </>
             )}
             <Label>Log folders, one per line
@@ -117,10 +147,10 @@ function Screen() {
             </Label>
             {kind === "ssh" && (
               <details className="rounded-md border p-2 text-xs">
-                <summary className="cursor-pointer font-medium">How to set up a user</summary>
+                <summary className="cursor-pointer font-medium">{auth === "key" ? "How to set up a user and key" : "How to set up a user"}</summary>
                 <p className="mt-2">logtrail only reads: it lists files and runs grep in these folders, nothing else. The server&apos;s host key is remembered on the first connect, and a changed key is refused.</p>
-                <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[11px] leading-4">{SETUP}</pre>
-                <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigator.clipboard?.writeText(SETUP)}>Copy commands</Button>
+                <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[11px] leading-4">{SETUP[auth]}</pre>
+                <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigator.clipboard?.writeText(SETUP[auth])}>Copy commands</Button>
               </details>
             )}
             <Button type="submit" disabled={busy === "connect"}>{busy === "connect" ? "Checking…" : "Connect"}</Button>
@@ -135,7 +165,7 @@ function Screen() {
               {servers.map((s) => (
                 <tr key={s.id}>
                   <Td>{s.name}</Td>
-                  <Td className="text-xs break-all">{s.kind === "ssh" ? `${s.username}@${s.host}:${s.port}` : "this machine"}</Td>
+                  <Td className="text-xs break-all">{s.kind === "ssh" ? `${s.username}@${s.host}:${s.port}` : "this machine"}{s.kind === "ssh" && <div className="text-muted-foreground">{s.auth === "password" ? "password" : "SSH key"}</div>}</Td>
                   <Td className="max-w-72 font-mono text-xs break-all whitespace-pre-line">{s.log_paths.join("\n")}</Td>
                   <Td className="text-right whitespace-nowrap">
                     <Button size="sm" variant="outline" disabled={busy === s.id} onClick={() => act(s.id, async () => {

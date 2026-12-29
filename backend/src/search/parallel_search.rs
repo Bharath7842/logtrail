@@ -214,7 +214,7 @@ async fn server_results(
         workload: project::server_workload(server.id, from),
         ..Default::default()
     };
-    let session = Session::open(&server, state.server_key(&server)?, &state.config.data_dir).await?;
+    let session = Session::open(&server, state.server_key(&server)?, state.server_passphrase(&server)?, &state.config.data_dir).await?;
     // A file not changed since the start of the time range has no line in it.
     let minutes = plan.since.map(|s| ((plan.now - s).num_seconds().max(0) as u64).div_ceil(60) + 1);
     let (mut files, listing) = session.files(minutes).await?;

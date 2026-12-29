@@ -194,9 +194,16 @@ pub struct NewServer {
     port: Option<i32>,
     #[serde(default)]
     username: String,
-    /// Servers sign in with a user name and password.
+    /// "password" or "key".
+    #[serde(default = "by_password")]
+    auth: String,
     #[serde(default)]
     password: String,
+    #[serde(default)]
+    private_key: String,
+    /// The key's passphrase; empty when it has none.
+    #[serde(default)]
+    passphrase: String,
     log_paths: Vec<String>,
     #[serde(default)]
     utc_offset: String,
@@ -204,6 +211,29 @@ pub struct NewServer {
 
 fn ssh() -> String {
     "ssh".into()
+}
+
+fn by_password() -> String {
+    "password".into()
+}
+
+impl NewServer {
+    /// What gets sealed: the password, or the private key.
+    fn secret(&self) -> Option<Vec<u8>> {
+        let s = if self.auth == "key" {
+            self.private_key.trim()
+        } else {
+            self.password.as_str()
+        };
+        (!s.is_empty()).then(|| s.as_bytes().to_vec())
+    }
+}
+
+fn one_line(value: &str, what: &str) -> Result<(), AppError> {
+    if value.len() > 1000 || value.contains(['\n', '\r', '\0']) {
+        return Err(AppError::BadRequest(format!("The {what} can't have line breaks")));
+    }
+    Ok(())
 }
 
 /// Checks the form and turns it into a server (not saved). Only an admin may read this machine's files.
@@ -220,11 +250,23 @@ fn server_from(new: &NewServer, user: &User) -> Result<server::Server, AppError>
         "ssh" => {
             check_name(new.host.trim(), "Host").map_err(bad)?;
             check_name(new.username.trim(), "User name").map_err(bad)?;
-            if new.password.is_empty() {
-                return Err(AppError::BadRequest("Enter the password of this user".into()));
-            }
-            if new.password.len() > 1000 || new.password.contains(['\n', '\r', '\0']) {
-                return Err(AppError::BadRequest("The password can't have line breaks".into()));
+            match new.auth.as_str() {
+                "password" => {
+                    if new.password.is_empty() {
+                        return Err(AppError::BadRequest("Enter the password of this user".into()));
+                    }
+                    one_line(&new.password, "password")?;
+                }
+                "key" => {
+                    let key = new.private_key.trim();
+                    if !(key.starts_with("-----BEGIN") && key.ends_with("PRIVATE KEY-----")) || key.len() > 20_000 {
+                        return Err(AppError::BadRequest(
+                            "Paste the whole private key, from -----BEGIN to the PRIVATE KEY----- line (not the .pub file)".into(),
+                        ));
+                    }
+                    one_line(&new.passphrase, "passphrase")?;
+                }
+                _ => return Err(AppError::BadRequest("Sign in with a password or an SSH key".into())),
             }
         }
         "local" if user.is_admin() => {}
@@ -255,13 +297,19 @@ fn server_from(new: &NewServer, user: &User) -> Result<server::Server, AppError>
         log_paths: paths,
         utc_offset,
         owner_id: user.id.to_string(),
-        auth: if new.kind == "ssh" { "password".into() } else { String::new() },
+        auth: if new.kind == "ssh" { new.auth.clone() } else { String::new() },
+        passphrase_encrypted: None,
     })
 }
 
 /// The checks Connect shows: sign in, then find files in each log folder.
-async fn server_checks(state: &AppState, server: &server::Server, key: Option<Vec<u8>>) -> anyhow::Result<(bool, Vec<server::Check>, Vec<String>)> {
-    let session = Session::open(server, key, &state.config.data_dir).await?;
+async fn server_checks(
+    state: &AppState,
+    server: &server::Server,
+    key: Option<Vec<u8>>,
+    passphrase: Option<String>,
+) -> anyhow::Result<(bool, Vec<server::Check>, Vec<String>)> {
+    let session = Session::open(server, key, passphrase, &state.config.data_dir).await?;
     let mut checks = Vec::new();
     if server.kind == "ssh" {
         let signed_in = session.check().await;
@@ -318,21 +366,27 @@ async fn server_checks(state: &AppState, server: &server::Server, key: Option<Ve
 /// Connect's check, before anything is saved.
 pub async fn try_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
     let server = server_from(&new, &user)?;
-    let key = (!new.password.is_empty()).then(|| new.password.as_bytes().to_vec());
-    let (connected, checks, files) = server_checks(&state, &server, key).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let passphrase = (server.auth == "key" && !new.passphrase.is_empty()).then(|| new.passphrase.clone());
+    let (connected, checks, files) = server_checks(&state, &server, new.secret(), passphrase)
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
     Ok(Json(json!({ "connected": connected, "checks": checks, "files": files })))
 }
 
 pub async fn create_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
     let s = server_from(&new, &user)?;
-    let key = if new.password.is_empty() {
-        String::new()
+    let key = match new.secret() {
+        Some(secret) => STANDARD.encode(state.vault.seal(&secret)?),
+        None => String::new(),
+    };
+    let passphrase = if s.auth == "key" && !new.passphrase.is_empty() {
+        STANDARD.encode(state.vault.seal(new.passphrase.as_bytes())?)
     } else {
-        STANDARD.encode(state.vault.seal(new.password.as_bytes())?)
+        String::new()
     };
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO servers (id, name, kind, host, port, username, key_path, key_encrypted, log_paths, utc_offset, owner_id, auth) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+        "INSERT INTO servers (id, name, kind, host, port, username, key_path, key_encrypted, log_paths, utc_offset, owner_id, auth, passphrase_encrypted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(id.to_string())
     .bind(&s.name)
@@ -346,6 +400,7 @@ pub async fn create_server(State(state): State<AppState>, user: User, Json(new):
     .bind(&s.utc_offset)
     .bind(user.id.to_string())
     .bind(&s.auth)
+    .bind(passphrase)
     .execute(&state.db)
     .await?;
     audit(&state.db, &user.username, "add server", &format!("{} {}", s.name, s.log_paths.join(" "))).await;
@@ -375,8 +430,10 @@ pub async fn test_server(State(state): State<AppState>, user: User, Path(id): Pa
         return Err(AppError::Forbidden);
     }
     let server = server::find(&state.db, id).await?.ok_or(AppError::NotFound)?;
-    let key = state.server_key(&server)?;
-    let (connected, checks, files) = server_checks(&state, &server, key).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let (key, passphrase) = (state.server_key(&server)?, state.server_passphrase(&server)?);
+    let (connected, checks, files) = server_checks(&state, &server, key, passphrase)
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
     Ok(Json(json!({ "connected": connected, "checks": checks, "files": files })))
 }
 
