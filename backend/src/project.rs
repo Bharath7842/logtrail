@@ -74,13 +74,15 @@ fn field(line: &str, key: &str) -> Option<String> {
 }
 
 /// Fills a script. @id is what was searched, @time the line's time, @count the matching lines and @line
-/// the line as shown; any other @name is that field of the raw line, or what was searched when it has none.
+/// the line as shown; any other @name is that field of the raw lines. When no line has it, a name ending in
+/// "id" shows what was searched and any other shows "-".
 pub fn render(script: &str, line: &str, searched: &str, time: Option<DateTime<Utc>>, count: u64) -> String {
-    render_from(script, line, line, searched, time, count)
+    render_from(script, line, &[line], searched, time, count)
 }
 
-/// `shown` has the replace rules applied; fields are read from `raw`, whose names they may change.
-pub fn render_from(script: &str, shown: &str, raw: &str, searched: &str, time: Option<DateTime<Utc>>, count: u64) -> String {
+/// `shown` has the replace rules applied; fields are read from the `raw` lines, earliest first,
+/// so a sentence can take values that the pod logged on different lines.
+pub fn render_from(script: &str, shown: &str, raw: &[&str], searched: &str, time: Option<DateTime<Utc>>, count: u64) -> String {
     let line = shown;
     if script.trim().is_empty() {
         return line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -95,7 +97,10 @@ pub fn render_from(script: &str, shown: &str, raw: &str, searched: &str, time: O
                 "date" => time.map(|t| t.format("%Y-%m-%d").to_string()).unwrap_or_default(),
                 "count" => count.to_string(),
                 "line" => line.split_whitespace().collect::<Vec<_>>().join(" "),
-                _ => field(raw, key).unwrap_or_else(|| searched.to_string()),
+                lower => raw.iter().find_map(|r| field(r, key)).unwrap_or_else(|| {
+                    // "@portid" reads as the searched ID even when the line names it otherwise.
+                    if lower.ends_with("id") { searched.to_string() } else { "-".to_string() }
+                }),
             };
             format!("{value}{rest}")
         })
@@ -124,7 +129,14 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
                         workload: p.workload.clone(),
                         found: true,
                         error: found.iter().any(|(_, l)| l.detections.iter().any(|d| d.severity != "low")),
-                        text: render_from(&p.script, &l.display, &l.original, &searched, l.timestamp, found.len() as u64),
+                        text: render_from(
+                            &p.script,
+                            &l.display,
+                            &found.iter().map(|(_, x)| x.original.as_str()).collect::<Vec<_>>(),
+                            &searched,
+                            l.timestamp,
+                            found.len() as u64,
+                        ),
                         timestamp: l.timestamp,
                         count: found.len() as u64,
                         source: Some(*source),
@@ -195,6 +207,19 @@ mod tests {
         );
         assert_eq!(render("Number @msisdn, @count line.", line, "PRT-77", t, 2), "Number 919800000001, 2 line.");
         assert_eq!(render("", "  a   b ", "x", None, 1), "a b");
+        assert_eq!(
+            render("Window @window, order @orderId", "nothing here", "PRT-9", None, 1),
+            "Window -, order PRT-9"
+        );
+        // Values can come from different lines of the same pod.
+        let raws = [
+            "UPC issued portingId=PRT-1 upc=UPC8842 donor=Airtel",
+            "Port approved portingId=PRT-1 answer=ACCEPT",
+        ];
+        assert_eq!(
+            render_from("Donor @donor gave UPC @upc and answered @answer", raws[0], &raws, "PRT-1", None, 2),
+            "Donor Airtel gave UPC UPC8842 and answered ACCEPT"
+        );
     }
 
     #[test]

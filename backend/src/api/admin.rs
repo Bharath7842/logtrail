@@ -334,6 +334,23 @@ pub async fn load_mock(State(state): State<AppState>, user: User) -> AppResult<J
             .execute(&state.db)
             .await?;
     }
+    let projects = crate::project::all(&state.db).await?;
+    if !projects.iter().any(|p| p.name == "MNP porting") {
+        let sample = crate::project::Project {
+            id: Uuid::new_v4(),
+            name: "MNP porting".into(),
+            cluster_id: crate::storage::database::parse_id(&cluster_id),
+            pods: mock::MNP_PROJECT
+                .iter()
+                .map(|(workload, name, script)| crate::project::ProjectPod {
+                    workload: workload.to_string(),
+                    name: name.to_string(),
+                    script: script.to_string(),
+                })
+                .collect(),
+        };
+        crate::project::save(&state.db, &sample).await?;
+    }
     audit(&state.db, &user.username, "load mock data", "").await;
     Ok(Json(json!({ "cluster_id": cluster_id })))
 }

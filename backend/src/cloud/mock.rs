@@ -19,6 +19,40 @@ const PODS: &[(&str, &str, &str, &str, &[&str], &str, i32)] = &[
     ("shop", "order-5c3b1a-t7y8u", "order", "5c3b1a", &["app"], "node-b", 0),
     ("shop", "database-9d8e2f-h6j2k", "database", "9d8e2f", &["postgres"], "node-c", 0),
     ("shop", "notify-4a1c7e-p0o9i", "notify", "4a1c7e", &["app"], "node-c", 0),
+    ("mnp", "mnp-intake-3b9f1c-k2l8d", "mnp-intake", "3b9f1c", &["app"], "node-a", 0),
+    ("mnp", "mnp-donor-operator-6e2a7d-r5t1w", "mnp-donor-operator", "6e2a7d", &["app"], "node-b", 0),
+    (
+        "mnp",
+        "mnp-recipient-operator-1c8d4f-z3x7v",
+        "mnp-recipient-operator",
+        "1c8d4f",
+        &["app"],
+        "node-b",
+        0,
+    ),
+    ("mnp", "mnp-clearinghouse-9a5e2b-q8w4e", "mnp-clearinghouse", "9a5e2b", &["app"], "node-c", 0),
+    ("mnp", "mnp-network-4f7c3a-m1n6b", "mnp-network", "4f7c3a", &["app"], "node-c", 0),
+];
+
+/// The sample MNP project: the five porting pods in the order a porting moves, with a script each.
+pub const MNP_PROJECT: &[(&str, &str, &str)] = &[
+    ("mnp/Deployment/mnp-intake", "Intake", "User @user sent port request @id for @msisdn"),
+    (
+        "mnp/Deployment/mnp-donor-operator",
+        "Donor operator",
+        "Donor @donor gave UPC @upc and answered @answer",
+    ),
+    (
+        "mnp/Deployment/mnp-clearinghouse",
+        "Clearing house",
+        "Clearing house set the port window to @window",
+    ),
+    (
+        "mnp/Deployment/mnp-recipient-operator",
+        "Recipient operator",
+        "Recipient @recipient opened order @order, result @result",
+    ),
+    ("mnp/Deployment/mnp-network", "Network", "Number routing moved to @lrn"),
 ];
 
 /// (seconds ago, text)
@@ -64,6 +98,45 @@ pub fn lines(app: &str, container: &str, previous: bool) -> Vec<(i64, String)> {
             add(300, "WARNING:  canceling statement due to statement timeout");
         }
         ("notify", _, false) => add(100, "INFO  email queued order=O-2231"),
+        // PRT-1001 completes; PRT-1002 is turned down by the donor operator.
+        ("mnp-intake", _, false) => {
+            add(
+                620,
+                "INFO  Port request received portingId=PRT-1001 msisdn=919800012345 user=agent.ravi donor=Airtel recipient=Jio",
+            );
+            add(618, "INFO  Request validated portingId=PRT-1001 docs=OK");
+            add(
+                260,
+                "INFO  Port request received portingId=PRT-1002 msisdn=919811155555 user=agent.meena donor=Vi recipient=Airtel",
+            );
+            add(258, "INFO  Request validated portingId=PRT-1002 docs=OK");
+        }
+        ("mnp-donor-operator", _, false) => {
+            add(615, "INFO  UPC issued portingId=PRT-1001 upc=UPC8842 donor=Airtel");
+            add(590, "INFO  Eligibility checked portingId=PRT-1001 dues=0");
+            add(585, "INFO  Port approved portingId=PRT-1001 answer=ACCEPT");
+            add(520, "INFO  Subscriber deactivated portingId=PRT-1001");
+            add(255, "INFO  UPC issued portingId=PRT-1002 upc=UPC9917 donor=Vi");
+            add(240, "ERROR Port rejected portingId=PRT-1002 answer=REJECT reason=OUTSTANDING_DUES dues=1240");
+        }
+        ("mnp-recipient-operator", _, false) => {
+            add(610, "INFO  Port-in order created portingId=PRT-1001 order=ORD-5521 recipient=Jio");
+            add(605, "INFO  KYC verified portingId=PRT-1001 kyc=OK");
+            add(515, "INFO  Subscriber activated portingId=PRT-1001 sim=8991000012345");
+            add(500, "INFO  Porting finished portingId=PRT-1001 result=COMPLETED");
+            add(252, "INFO  Port-in order created portingId=PRT-1002 order=ORD-5530 recipient=Airtel");
+            add(238, "WARN  Port-in stopped portingId=PRT-1002 result=REJECTED_BY_DONOR");
+        }
+        ("mnp-clearinghouse", _, false) => {
+            add(600, "INFO  Request forwarded to donor portingId=PRT-1001 ch=MCHA");
+            add(580, "INFO  Port window set portingId=PRT-1001 window=2026-12-30T00:00");
+            add(575, "INFO  Broadcast to operators portingId=PRT-1001");
+            add(250, "INFO  Request forwarded to donor portingId=PRT-1002 ch=MCHA");
+        }
+        ("mnp-network", _, false) => {
+            add(530, "INFO  Number routing updated portingId=PRT-1001 lrn=JIO-LRN-44");
+            add(510, "INFO  HLR updated portingId=PRT-1001");
+        }
         _ => {}
     }
     out.sort_by_key(|(ago, _)| std::cmp::Reverse(*ago));
@@ -143,7 +216,7 @@ fn router() -> Router {
     Router::new()
         .route("/version", get(|| async { Json(json!({"major":"1","minor":"31","gitVersion":"v1.31.0-mock","gitCommit":"mock","gitTreeState":"clean","buildDate":"2026-01-01T00:00:00Z","goVersion":"go","compiler":"gc","platform":"linux/amd64"})) }))
         .route("/api/v1/namespaces", get(|| async {
-            list("NamespaceList", ["default", "payments", "shop"].iter().map(|n| json!({"metadata": {"name": n}})).collect())
+            list("NamespaceList", ["default", "mnp", "payments", "shop"].iter().map(|n| json!({"metadata": {"name": n}})).collect())
         }))
         .route("/api/v1/nodes", get(|| async {
             list("NodeList", ["node-a", "node-b", "node-c"].iter().map(|n| json!({

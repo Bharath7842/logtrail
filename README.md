@@ -52,7 +52,10 @@ again on your machine and press **Refresh pods**.
 2. Press **Get pods**. Every pod of the cluster is listed; remove the ones you don't need and drag the rest into order.
 3. Give each pod a **script**: the sentence shown after a search, like `User @user sent request for @id`.
    `@id` is what you searched, `@time` the time, `@count` the lines found, and any other `@name` takes
-   `name=value` from the log line (or what you searched when the line has none). An empty script shows the line.
+   `name=value` from that pod's log lines. When no line has it, a name ending in `id` (like `@portid`) shows what you
+   searched and any other shows `-`. An empty script shows the line.
+   **Load mock data** (Mock test screen) adds a sample **MNP porting** project: search `PRT-1001` (completed) or `PRT-1002`
+   (rejected by the donor operator).
 4. **Save project**. Every search in the project then shows one line per pod, in your order. To change it, edit and save again;
    **Get pods** adds new pods at the end.
 

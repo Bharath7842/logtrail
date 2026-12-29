@@ -95,7 +95,7 @@ function Setup({ project, clusters, onSaved, onDeleted }: { project: Project; cl
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
         Drag to change the order. The script is the sentence shown after a search: <b>@id</b> is what you searched, <b>@time</b> the time,
-        <b> @count</b> the lines found, and any other <b>@name</b> takes name=value from the log line (or what you searched when the line has none).
+        <b> @count</b> the lines found, and any other <b>@name</b> takes name=value from the pod's log lines. When no line has it, a name ending in "id" shows what you searched and any other shows "-".
         An empty script shows the log line.
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
