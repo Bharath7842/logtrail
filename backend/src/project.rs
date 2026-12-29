@@ -1,6 +1,6 @@
 //! A project is a cluster and a list of steps in a chosen order. A step is a pod, an optional text the
 //! line must have ("received"), and a sentence shown when such a line has the searched ID,
-//! like "Port request @portid received". One pod can have several steps.
+//! like "Request @id received". One pod can have several steps.
 use crate::search::types::SourceResult;
 use crate::storage::database::{Db, now_text, parse_id};
 use chrono::{DateTime, Utc};
@@ -88,15 +88,18 @@ pub fn short_name(workload: &str) -> String {
     workload.rsplit('/').next().unwrap_or(workload).to_string()
 }
 
-static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@[A-Za-z_][A-Za-z0-9_]*").unwrap());
+static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(^|[^A-Za-z0-9._%+-])@(?:id|search)\b").unwrap());
 
-/// Fills a script: every @word becomes the searched ID, like "Port request @portid received".
+/// Fills a script: @id and @search become what was searched, like "Request @id received".
+/// Any other @ text, such as an email address, stays as written.
 /// An empty script shows the log line itself.
 pub fn render(script: &str, line: &str, searched: &str) -> String {
     if script.trim().is_empty() {
         return line.split_whitespace().collect::<Vec<_>>().join(" ");
     }
-    PLACEHOLDER.replace_all(script, regex::NoExpand(searched)).into_owned()
+    PLACEHOLDER
+        .replace_all(script, |c: &regex::Captures| format!("{}{searched}", &c[1]))
+        .into_owned()
 }
 
 /// One row per step, in the project's order, from the lines of its pod that have the ID and its text.
@@ -201,7 +204,12 @@ mod tests {
 
     #[test]
     fn fills_the_script() {
-        assert_eq!(render("Port request @portid received", "any line", "PRT-77"), "Port request PRT-77 received");
+        assert_eq!(render("Request @id received", "any line", "PRT-77"), "Request PRT-77 received");
+        assert_eq!(
+            render("Mail ops@idea.com or a@id.io about @search", "x", "T-1"),
+            "Mail ops@idea.com or a@id.io about T-1"
+        );
+        assert_eq!(render("@ID left, @other stays", "x", "T-1"), "T-1 left, @other stays");
         assert_eq!(render("@id done, @id.", "x", "PRT-1"), "PRT-1 done, PRT-1.");
         assert_eq!(render("Cost $1 for @id", "x", "A$2"), "Cost $1 for A$2");
         assert_eq!(render("", "  a   b ", "x"), "a b");
@@ -243,13 +251,13 @@ mod tests {
                 ProjectPod {
                     workload: "mnp/Deployment/donor".into(),
                     name: "Donor".into(),
-                    script: "Donor approved @portid".into(),
+                    script: "Donor approved @id".into(),
                     line_has: "ACCEPT".into(),
                 },
                 ProjectPod {
                     workload: "mnp/Deployment/donor".into(),
                     name: "Donor".into(),
-                    script: "Donor rejected @portid".into(),
+                    script: "Donor rejected @id".into(),
                     line_has: "reject".into(),
                 },
             ],

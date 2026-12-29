@@ -30,7 +30,7 @@ function PodRow({ pod, n, change, copy, remove }: { pod: Step; n: number; change
       <span className="text-sm font-semibold">{n}</span>
       <Input aria-label="Pod name" title={pod.workload} placeholder={short(pod.workload)} value={pod.name} onChange={(e) => change({ name: e.target.value })} />
       <Input aria-label="Line has" placeholder="any line" value={pod.line_has} onChange={(e) => change({ line_has: e.target.value })} />
-      <Input aria-label="Script" placeholder="Port request @portid received" value={pod.script} onChange={(e) => change({ script: e.target.value })} />
+      <Input aria-label="Script" placeholder="Request @id received" value={pod.script} onChange={(e) => change({ script: e.target.value })} />
       <Button variant="ghost" size="icon" aria-label={`Add a step for ${short(pod.workload)}`} title="Add another step for this pod" onClick={copy}><CopyPlus /></Button>
       <Button variant="ghost" size="icon" aria-label={`Remove step ${n}`} onClick={remove}><X /></Button>
     </div>
@@ -91,7 +91,7 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
         <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X /></Button>
       </div>
       <div className="flex flex-wrap items-end gap-2">
-        <Label>Name<Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="MNP porting" /></Label>
+        <Label>Name<Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="My project" /></Label>
         <Label>Cluster
           <Select value={draft.cluster_id} onChange={(e) => setDraft({ ...draft, cluster_id: e.target.value, pods: [] })}>
             {!clusters.length && <option value="">No clusters yet</option>}
@@ -102,7 +102,7 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
         Each row is a step, in order. <b>Line has</b> picks the log line for the step (like <b>received</b>); leave it empty for any line with the ID.
-        The script is the sentence shown when the step is found; any <b>@word</b> becomes the ID you searched. Use the copy button to give a pod another step. Drag to change the order.
+        The script is the sentence shown when the step is found; <b>@id</b> (or <b>@search</b>) becomes what you searched. Use the copy button to give a pod another step. Drag to change the order.
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
         <SortableContext items={draft.pods.map((p) => p.key)} strategy={verticalListSortingStrategy}>
@@ -157,7 +157,7 @@ function SearchBox({ project }: { project: Project }) {
   return (
     <Card>
       <form onSubmit={run} className="flex flex-wrap items-end gap-2">
-        <Label className="min-w-64 flex-1">ID or text<Input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Porting ID, mobile number…" /></Label>
+        <Label className="min-w-64 flex-1">ID or text<Input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Transaction ID, request ID or any text" /></Label>
         <Label>Since
           <Select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
             {[1, 6, 24, 72, 168].map((h) => <option key={h} value={h}>{h < 24 ? `${h} hour${h > 1 ? "s" : ""}` : `${h / 24} day${h > 24 ? "s" : ""}`} ago</option>)}

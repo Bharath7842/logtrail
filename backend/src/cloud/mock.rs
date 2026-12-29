@@ -36,28 +36,18 @@ const PODS: &[(&str, &str, &str, &str, &[&str], &str, i32)] = &[
 
 /// The sample MNP project: the steps of a porting in order, as (pod, name, line has, script).
 pub const MNP_PROJECT: &[(&str, &str, &str, &str)] = &[
-    ("mnp/Deployment/mnp-intake", "Intake", "received", "Port request @portid received"),
-    (
-        "mnp/Deployment/mnp-donor-operator",
-        "Donor operator",
-        "UPC issued",
-        "Donor issued UPC for @portid",
-    ),
-    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "approved", "Donor approved @portid"),
-    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "rejected", "Donor rejected @portid"),
-    (
-        "mnp/Deployment/mnp-clearinghouse",
-        "Clearing house",
-        "window set",
-        "Port window set for @portid",
-    ),
+    ("mnp/Deployment/mnp-intake", "Intake", "received", "Port request @id received"),
+    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "UPC issued", "Donor issued UPC for @id"),
+    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "approved", "Donor approved @id"),
+    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "rejected", "Donor rejected @id"),
+    ("mnp/Deployment/mnp-clearinghouse", "Clearing house", "window set", "Port window set for @id"),
     (
         "mnp/Deployment/mnp-recipient-operator",
         "Recipient operator",
         "finished",
-        "Porting completed for @portid",
+        "Porting completed for @id",
     ),
-    ("mnp/Deployment/mnp-network", "Network", "routing updated", "Number routing updated for @portid"),
+    ("mnp/Deployment/mnp-network", "Network", "routing updated", "Number routing updated for @id"),
 ];
 
 /// (seconds ago, text)
