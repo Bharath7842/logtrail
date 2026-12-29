@@ -116,6 +116,23 @@ again on your machine and press **Get pods** again.
 4. **Save project**. Every search in the project then shows one row per step, in your order; open a row to see its log lines. To change it, edit and save again;
    **Get pods** adds new pods at the end.
 
+### Fill the steps with Claude Code
+
+In a project's setup, **Download skill** saves a `SKILL.md` that lists the project's pods and says what logtrail
+needs. Put it in `.claude/skills/logtrail-steps/` in the repository with your services' code and ask Claude Code to
+"use the logtrail-steps skill" (or paste the file as a prompt). It reads the log statements, puts the steps in order
+and writes `logtrail-steps.json`:
+
+```json
+{ "version": 1, "project": "Orders", "steps": [
+  { "pod": "order-service", "line_has": "ORDER_CREATED", "script": "Order @id created", "name": "Created" } ] }
+```
+
+**Import JSON** fills the steps from that file. It tidies what it reads: pod names match with or without namespace,
+kind or the pod's hash suffix, `{id}`, `{{transactionId}}`, `${ID}` and the like become `@id`, `any line` means an
+empty **Line has**, a `step` number sets the order, and repeated steps are dropped. Steps for pods that aren't in the
+cluster are skipped and listed. Check the steps, then **Save project**.
+
 ## Try it
 
 1. **Docker Desktop Kubernetes (real pods).** Turn Kubernetes on in Docker Desktop, then:

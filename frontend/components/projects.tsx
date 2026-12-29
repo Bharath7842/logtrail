@@ -2,7 +2,7 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowRight, ChevronRight, CopyPlus, GripVertical, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowRight, ChevronRight, CopyPlus, FileDown, FileUp, GripVertical, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { Shell } from "@/components/shell";
@@ -10,6 +10,7 @@ import { ResultsView } from "@/components/results";
 import { Badge, Button, Card, CardTitle, CheckRow, Input, Label, Notice, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import { runSearch } from "@/lib/search";
+import { importSteps, skillMarkdown } from "@/lib/steps";
 import type { Cluster, Pod, Progress, Project, ProjectPod, Results } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -54,6 +55,47 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
     if (!draft.cluster_id) return;
     api<string[]>(`/cluster/namespaces?cluster_id=${draft.cluster_id}`).then(setNamespaces).catch(() => {});
   }, [draft.cluster_id]);
+
+  const file = React.useRef<HTMLInputElement>(null);
+
+  /** The workloads of the chosen cluster and namespace, plus any already in the list. */
+  async function workloads(): Promise<string[]> {
+    const data = await api<{ pods: Pod[] }>(`/cluster/pods?cluster_id=${draft.cluster_id}`);
+    const inside = data.pods.filter((p) => !draft.namespace || p.namespace === draft.namespace).map((p) => p.workload);
+    return [...new Set([...draft.pods.map((p) => p.workload), ...inside])].sort();
+  }
+
+  /** The Claude Code skill for this project's pods, as a file to save. */
+  async function downloadSkill() {
+    setMessage("");
+    try {
+      const md = skillMarkdown(draft.name, draft.namespace ?? "", await workloads());
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+      a.download = "SKILL.md";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setMessage("Saved SKILL.md. Put it in .claude/skills/logtrail-steps/ in your code repository, ask Claude Code to use it, then import the logtrail-steps.json it writes.");
+    } catch (e: any) {
+      setMessage(e.message);
+    }
+  }
+
+  /** Fills the steps from a logtrail-steps.json, matching its pod names to this cluster's pods. */
+  async function importFile(f: File) {
+    setMessage("");
+    try {
+      let json: unknown;
+      try { json = JSON.parse(await f.text()); } catch { throw new Error(`${f.name} is not valid JSON.`); }
+      const { steps, skipped, fixed } = importSteps(json, await workloads());
+      if (!steps.length) throw new Error(`No step in ${f.name} matches a pod of this cluster${skipped.length ? ` (not found: ${skipped.join(", ")})` : ""}.`);
+      if (draft.pods.some((p) => p.script || p.line_has) && !confirm(`Replace the ${draft.pods.length} current steps with ${steps.length} from ${f.name}?`)) return;
+      setPods(steps.map(keyed));
+      setMessage([`${steps.length} step(s) imported from ${f.name}. Check them, then save.`, fixed && `${fixed} tidied (pod names or placeholders).`, skipped.length && `Skipped, no such pod here: ${skipped.join(", ")}.`].filter(Boolean).join(" "));
+    } catch (e: any) {
+      setMessage(e.message);
+    }
+  }
 
   /** Adds every pod of the cluster that is not in the list yet, at the end. */
   async function getPods() {
@@ -118,7 +160,13 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
         </Label>
         <Button variant="outline" onClick={getPods} disabled={!draft.cluster_id || busy}><RefreshCw /> {busy ? "Getting pods…" : "Get pods"}</Button>
       </div>
-      <div className="mt-5 text-sm font-semibold">2. Pods and steps</div>
+      <div className="mt-5 flex flex-wrap items-center gap-2">
+        <span className="flex-1 text-sm font-semibold">2. Pods and steps</span>
+        <Button size="sm" variant="outline" onClick={downloadSkill} disabled={!draft.cluster_id} title="An .md file for Claude Code that writes logtrail-steps.json from your code" data-testid="download-skill"><FileDown /> Download skill</Button>
+        <Button size="sm" variant="outline" onClick={() => file.current?.click()} disabled={!draft.cluster_id} data-testid="import-json"><FileUp /> Import JSON</Button>
+        <input ref={file} type="file" accept=".json,application/json" className="hidden" data-testid="import-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) importFile(f); }} />
+      </div>
+      {message && <p className="mt-2 animate-rise rounded-lg bg-muted px-3 py-2 text-sm" data-testid="setup-message">{message}</p>}
       <p className="mt-1 text-xs text-muted-foreground">
         Remove the pods you don't need and drag the rest into order. <b>Line has</b> picks the log line for a step (like <b>received</b>); leave it empty for any line with the ID.
         The script is the sentence shown when the step is found; <b>@id</b> (or <b>@search</b>) becomes what you searched. The copy button gives a pod another step.
@@ -145,7 +193,6 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
         <Button onClick={save} disabled={!draft.name.trim() || !draft.pods.length}>Save project</Button>
         <Button variant="outline" onClick={onClose}>Cancel</Button>
         {project.id && <Button variant="ghost" onClick={remove}>Delete</Button>}
-        {message && <span className="text-sm">{message}</span>}
       </div>
     </Card>
   );
