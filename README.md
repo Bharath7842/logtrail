@@ -184,6 +184,40 @@ Inside the cluster the account only needs `get`, `list`, `watch` on `pods`, `pod
 (see the ClusterRole in `deploy/kubernetes.yaml`). **Test connection** checks sign-in, reachability, permissions
 and really reads a log line; a cluster is not marked connected on cloud sign-in alone.
 
+## Test locally like a cloud cluster
+
+AWS EKS and Oracle OKE connect with the same three values as any cluster: API server endpoint, CA certificate and a
+read-only service-account token. A local cluster gives you those three values the same way, so if it works locally,
+the only new thing on the cloud is the network path to the endpoint.
+
+**With the Keycloak POC (main example).** The Keycloak POC runs its MNP pods on Kubernetes in the `kcpoc` namespace.
+
+1. In the Keycloak POC, run `k8s/setup.sh`, then the script its README names to print the endpoint, CA certificate
+   and token of its read-only account.
+2. In logtrail, open **Clusters**, paste the three values and press **Connect**. Every check should pass.
+3. **Projects** > **New project**: pick that cluster, namespace `kcpoc`, press **Get pods**, keep the five `mnp-*`
+   pods in porting order and write a script per step.
+4. Submit a porting in the Keycloak POC and search its porting ID in the project.
+
+**With the built-in kind cluster.** `scripts/mock-cluster.sh` (needs Docker, [kind](https://kind.sigs.k8s.io) and
+kubectl) makes a cluster named `logtrail-mock` with MNP sample pods in `dev` and `qa`, a read-only service account
+with a long-lived token, and prints the three values. It also joins a running logtrail container to the cluster's
+network, so the endpoint `https://logtrail-mock-control-plane:6443` works from Docker; logtrail started with
+`cargo run` uses `https://127.0.0.1:6445`. Search `PRT-2001` (completes) or `PRT-2002` (rejected) in `dev`.
+Delete it with `scripts/mock-cluster.sh down`.
+
+**On the real cloud**, make the token with the kubectl commands under *Connect real systems*, and take the other two
+values from:
+
+| Cloud | API server endpoint | CA certificate |
+|---|---|---|
+| AWS EKS | Console > EKS > your cluster > Overview > **API server endpoint**, or `aws eks describe-cluster --name NAME --query cluster.endpoint` | Same page, **Certificate authority**, or `aws eks describe-cluster --name NAME --query cluster.certificateAuthority.data` |
+| Oracle OKE | Console > Kubernetes Clusters (OKE) > your cluster > **Kubernetes API public endpoint** (or private endpoint) | `certificate-authority-data` in the kubeconfig from `oci ce cluster create-kubeconfig` (the cluster's Access Cluster button shows the command) |
+
+What a local test can't show is whether logtrail can reach the cloud endpoint: EKS needs public endpoint access (or
+logtrail inside the VPC), and OKE a public endpoint (or logtrail in the same VCN). If **Connect** says the endpoint
+did not answer, that is the network or a firewall, not the token.
+
 ## Database
 
 SQLite is the default: one file, `/data/logtrail.db`, in the data volume (`logtrail-data` in docker compose, the
