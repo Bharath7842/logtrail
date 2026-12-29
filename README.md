@@ -24,6 +24,31 @@ Open http://localhost:8080 and sign in as **admin** / **logtrail-admin**. These 
 and change the password under **Account** before others use it. (Started without a password, logtrail makes a
 random one and prints it once in its log.)
 
+### Without Docker (Windows, macOS, Linux)
+
+Every build on `main` makes ready-to-run zips: open the repository's **Actions** tab, pick the latest green
+**build** run and download `logtrail-windows-x64`, `logtrail-macos-arm64` or `logtrail-linux-x64` under
+**Artifacts**. (A version tag such as `v1.0.0` also puts them on the **Releases** page.) Unzip it, then:
+
+- **Windows:** double-click `start.bat`.
+- **macOS or Linux:** run `./start.sh`. On macOS, the first time, right-click the `logtrail` program, choose
+  **Open** and confirm, because it isn't signed.
+
+It opens on http://localhost:8080 with **admin** / **logtrail-admin**. Your data is kept in the `data` folder next to
+the program, so keep that folder when you unzip a newer version. Stop it with Ctrl+C or by closing the window.
+Clusters, projects and Trace work the same as in Docker. Reading log files on the same Windows machine isn't
+supported; log files on other servers over SSH are, with Windows' built-in OpenSSH.
+
+To run it from the source instead, install Rust and Node.js 22, then:
+
+```bash
+cd frontend && npm ci && npm run build && cd ..
+cd backend && APP_ADMIN_PASSWORD=logtrail-admin cargo run --release
+```
+
+(In PowerShell: `$env:APP_ADMIN_PASSWORD="logtrail-admin"; cargo run --release`.) logtrail finds the built screens
+in `frontend/out` by itself.
+
 ### Simple workflow
 
 1. **Clusters**: enter the cluster's API server endpoint, CA certificate and a read-only service-account token.

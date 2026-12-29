@@ -48,7 +48,16 @@ async fn token(conn: &Connection) -> anyhow::Result<String> {
         // The file written by `gcloud auth application-default login`, or GOOGLE_APPLICATION_CREDENTIALS.
         "adc" => {
             let path = std::env::var("GOOGLE_APPLICATION_CREDENTIALS")
-                .or_else(|_| std::env::var("HOME").map(|h| format!("{h}/.config/gcloud/application_default_credentials.json")))?;
+                .ok()
+                .or_else(|| {
+                    // gcloud keeps it under %APPDATA% on Windows and ~/.config elsewhere.
+                    std::env::var("APPDATA")
+                        .ok()
+                        .filter(|_| cfg!(windows))
+                        .map(|a| format!("{a}/gcloud/application_default_credentials.json"))
+                        .or_else(|| crate::home_dir().map(|h| format!("{h}/.config/gcloud/application_default_credentials.json")))
+                })
+                .context("GOOGLE_APPLICATION_CREDENTIALS is not set and no home folder was found")?;
             let file: Value = serde_json::from_str(&tokio::fs::read_to_string(&path).await.with_context(|| format!("cannot read {path}"))?)?;
             if file["type"] == "service_account" {
                 return service_account_token(&file).await;

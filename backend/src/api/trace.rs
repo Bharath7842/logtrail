@@ -48,7 +48,7 @@ pub async fn delete_flow(State(state): State<AppState>, user: User, Path(id): Pa
 /// Profile names in this machine's AWS config, so one can be picked instead of typed.
 pub async fn aws_profiles(user: User) -> AppResult<Json<Vec<String>>> {
     user.require_admin()?;
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::home_dir().unwrap_or_default();
     let mut names = BTreeSet::new();
     for (variable, default) in [("AWS_CONFIG_FILE", "config"), ("AWS_SHARED_CREDENTIALS_FILE", "credentials")] {
         let path = std::env::var(variable).unwrap_or_else(|_| format!("{home}/.aws/{default}"));

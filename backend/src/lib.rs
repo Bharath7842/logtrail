@@ -15,3 +15,11 @@ pub mod sources;
 pub mod state;
 pub mod storage;
 pub mod trace;
+
+/// The user's home folder: HOME on Linux and macOS, USERPROFILE on Windows.
+pub fn home_dir() -> Option<String> {
+    std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("USERPROFILE").ok())
+        .filter(|h| !h.is_empty())
+}

@@ -24,6 +24,16 @@ fn secret_file(path: &std::path::Path) -> anyhow::Result<String> {
     Ok(key)
 }
 
+/// Without STATIC_DIR, the screens are found where a download or a source checkout keeps them:
+/// a "web" folder next to the program or in the current folder, or the built frontend.
+fn screens() -> Option<PathBuf> {
+    let next_to_program = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("web")));
+    next_to_program
+        .into_iter()
+        .chain(["web", "frontend/out", "../frontend/out"].map(PathBuf::from))
+        .find(|p| p.join("index.html").is_file())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -58,7 +68,7 @@ async fn main() -> anyhow::Result<()> {
         jobs: Default::default(),
         failures: Default::default(),
     };
-    let app = api::routes::router(state, env("STATIC_DIR").map(PathBuf::from));
+    let app = api::routes::router(state, env("STATIC_DIR").map(PathBuf::from).or_else(screens));
     let address: SocketAddr = env("BIND").unwrap_or_else(|| "127.0.0.1:8080".into()).parse()?;
     tracing::info!("listening on {address} ({})", if tls.is_some() { "https" } else { "http" });
     match tls {

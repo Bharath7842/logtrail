@@ -2,6 +2,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -48,3 +49,57 @@ jobs:
           tags: ghcr.io/bharath7842/logtrail:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Ready-to-run zips without Docker: the program, the screens and a start script.
+  package:
+    needs: test
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: logtrail-windows-x64, exe: logtrail.exe, start: start.bat }
+          - { os: macos-latest, name: logtrail-macos-arm64, exe: logtrail, start: start.sh }
+          - { os: ubuntu-latest, name: logtrail-linux-x64, exe: logtrail, start: start.sh }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm run build
+        working-directory: frontend
+        env: { NEXT_TELEMETRY_DISABLED: "1" }
+      # aws-lc (the TLS library) needs NASM to build on Windows.
+      - if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
+      - run: cargo build --release --locked
+        working-directory: backend
+      - name: Put the folder together
+        shell: bash
+        run: |
+          mkdir -p "dist/${{ matrix.name }}"
+          cp "backend/target/release/${{ matrix.exe }}" "dist/${{ matrix.name }}/"
+          cp -r frontend/out "dist/${{ matrix.name }}/web"
+          cp "packaging/${{ matrix.start }}" packaging/README.txt "dist/${{ matrix.name }}/"
+      - name: Zip it
+        shell: pwsh
+        run: Compress-Archive -Path "dist/${{ matrix.name }}" -DestinationPath "dist/${{ matrix.name }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}.zip
+
+  # A tag like v1.2.0 publishes the zips on the repository's Releases page.
+  release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.zip
+          generate_release_notes: true

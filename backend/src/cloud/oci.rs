@@ -38,14 +38,14 @@ async fn credentials(conn: &Connection) -> anyhow::Result<Key> {
         "config_file" => {
             let path = match conn.opt("config_path") {
                 Some(p) => p.to_string(),
-                None => format!("{}/.oci/config", std::env::var("HOME")?),
+                None => format!("{}/.oci/config", crate::home_dir().context("no home folder found")?),
             };
             let text = tokio::fs::read_to_string(&path).await.with_context(|| format!("cannot read {path}"))?;
             let profile = profile(&text, conn.opt("profile").unwrap_or("DEFAULT"));
             let get = |k: &str| profile.get(k).cloned().with_context(|| format!("OCI profile has no {k}"));
             let mut key_file = get("key_file")?;
             if let Some(rest) = key_file.strip_prefix("~/") {
-                key_file = format!("{}/{rest}", std::env::var("HOME")?);
+                key_file = format!("{}/{rest}", crate::home_dir().context("no home folder found")?);
             }
             (
                 get("tenancy")?,
