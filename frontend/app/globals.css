@@ -1,16 +1,16 @@
 @import "tailwindcss";
 
-/* shadcn tokens: a calm indigo accent, with red, amber and green for status */
+/* shadcn tokens: black and white, with a little colour for status */
 :root {
   --background: #ffffff;
-  --foreground: #0b0b14;
-  --canvas: #f6f6fb;
-  --muted: #f1f1f6;
-  --muted-foreground: #5f6072;
-  --border: #e3e3ec;
-  --primary: #4f46e5;
-  --primary-foreground: #ffffff;
-  --ring: #6366f1;
+  --foreground: #09090b;
+  --canvas: #fafafa;
+  --muted: #f4f4f5;
+  --muted-foreground: #63636b;
+  --border: #e4e4e7;
+  --primary: #09090b;
+  --primary-foreground: #fafafa;
+  --ring: #18181b;
   --danger: #dc2626;
   --warning: #d97706;
   --success: #16a34a;

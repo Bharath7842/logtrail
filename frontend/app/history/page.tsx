@@ -52,7 +52,7 @@ function Screen() {
             {list.map((h) => (
               <tr key={h.id}>
                 <Td className="whitespace-nowrap">{new Date(h.search_timestamp).toLocaleString()}</Td>
-                <Td><span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-xs break-all text-primary">{h.search_value}</span></Td>
+                <Td><span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs break-all">{h.search_value}</span></Td>
                 {admin && <Td>{h.username}</Td>}
                 <Td>{h.result_summary.sources_with_matches} of {h.result_summary.sources}</Td>
                 <Td>{h.result_summary.errors ? <Badge variant="danger">{h.result_summary.errors}</Badge> : <Badge variant="success">0</Badge>}</Td>
@@ -66,7 +66,7 @@ function Screen() {
             ))}
           </tbody>
         </Table>
-        {!list.length && <p className="p-6 text-center text-sm text-muted-foreground">No searches yet. Run one on <a className="text-primary hover:underline" href="/trace/">Trace</a>.</p>}
+        {!list.length && <p className="p-6 text-center text-sm text-muted-foreground">No searches yet. Run one on <a className="underline" href="/trace/">Trace</a>.</p>}
       </Card>
     </>
   );

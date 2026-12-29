@@ -41,25 +41,25 @@ export default function Login() {
             <Label>User name<Input name="username" autoComplete="username" required className="h-11" autoFocus /></Label>
             <Label>Password<Input name="password" type="password" autoComplete="current-password" required className="h-11" /></Label>
             <Notice strong>{error}</Notice>
-            <Button type="submit" disabled={busy} className="group h-11 bg-gradient-to-r from-indigo-600 to-violet-600">
+            <Button type="submit" disabled={busy} className="group h-11">
               {busy ? "Signing in…" : <>Sign in <ArrowRight className="transition-transform group-hover:translate-x-1" /></>}
             </Button>
           </form>
         </div>
         <p className="text-xs text-muted-foreground">Read-only access to your clusters. Nothing in your pods is changed.</p>
       </section>
-      <section className="relative hidden overflow-hidden bg-slate-950 lg:flex lg:flex-col lg:items-center lg:justify-center lg:p-10">
-        <div className="pointer-events-none absolute -top-32 -right-24 size-[28rem] rounded-full bg-indigo-600/30 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-40 -left-24 size-[26rem] rounded-full bg-fuchsia-600/20 blur-3xl" />
+      <section className="relative hidden overflow-hidden bg-zinc-950 lg:flex lg:flex-col lg:items-center lg:justify-center lg:p-10">
+        <div className="pointer-events-none absolute -top-32 -right-24 size-[28rem] rounded-full bg-white/10 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-40 -left-24 size-[26rem] rounded-full bg-white/5 blur-3xl" />
         <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:32px_32px]" />
         <div className="relative w-full max-w-lg">
-          <h2 className="text-3xl font-semibold tracking-tight text-white">Follow one ID through <span className="bg-gradient-to-r from-indigo-300 to-fuchsia-300 bg-clip-text text-transparent">every pod</span>.</h2>
-          <p className="mt-2 text-sm text-slate-400">logtrail reads the logs of each pod and shows how a request moved, hop by hop.</p>
+          <h2 className="text-3xl font-semibold tracking-tight text-white">Follow one ID through <span className="underline decoration-white/40 decoration-2 underline-offset-8">every pod</span>.</h2>
+          <p className="mt-2 text-sm text-zinc-400">logtrail reads the logs of each pod and shows how a request moved, hop by hop.</p>
           <div className="my-6"><TraceArt /></div>
           <ul className="grid gap-2 sm:grid-cols-3">
             {POINTS.map((p) => (
-              <li key={p.text} className="flex items-start gap-2 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-slate-300 backdrop-blur transition-colors hover:border-indigo-400/40 hover:bg-white/10">
-                <p.icon className="size-4 shrink-0 text-indigo-300" /> {p.text}
+              <li key={p.text} className="flex items-start gap-2 rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-zinc-300 backdrop-blur transition-colors hover:border-white/30 hover:bg-white/10">
+                <p.icon className="size-4 shrink-0 text-white" /> {p.text}
               </li>
             ))}
           </ul>

@@ -38,9 +38,9 @@ function Screen() {
       {!!projects?.length && (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {projects.map((p) => (
-            <Card key={p.id} data-testid="project-row" className="group flex flex-col gap-3 transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg hover:shadow-primary/10">
+            <Card key={p.id} data-testid="project-row" className="group flex flex-col gap-3 transition-all hover:-translate-y-0.5 hover:border-foreground/20 hover:shadow-lg">
               <div className="flex items-start gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-base font-semibold text-white uppercase shadow-md shadow-primary/30">{p.name.slice(0, 1)}</span>
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground text-base font-semibold text-background uppercase shadow-md">{p.name.slice(0, 1)}</span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-semibold" title={p.name}>{p.name}</div>
                   <div className="truncate text-xs text-muted-foreground">{clusterName(p.cluster_id)} · {p.namespace || "All namespaces"}</div>
@@ -63,7 +63,7 @@ function Screen() {
             </Card>
           ))}
           <button onClick={() => setEditing(blankProject(clusters))}
-            className="flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-sm font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-primary">
+            className="flex min-h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed text-sm font-medium text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-muted hover:text-foreground">
             <Plus className="size-5" /> New project
           </button>
         </div>

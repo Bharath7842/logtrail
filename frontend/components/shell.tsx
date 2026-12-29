@@ -36,10 +36,9 @@ export function Shell({ title, children, actions }: { title: string; children: R
     const active = path === n.href;
     return (
       <Link key={n.href} href={n.href} aria-current={active ? "page" : undefined}
-        className={cn("group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-300 transition-all hover:bg-white/5 hover:text-white",
-          active && "bg-gradient-to-r from-indigo-500/25 to-violet-500/10 text-white shadow-inner shadow-indigo-500/10")}>
-        {active && <span className="absolute top-1.5 bottom-1.5 left-0 w-1 rounded-full bg-gradient-to-b from-indigo-400 to-fuchsia-400" />}
-        <n.icon className={cn("size-4 transition-transform group-hover:scale-110", active ? "text-indigo-300" : "text-slate-400")} /> {n.label}
+        className={cn("group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-all hover:bg-muted hover:text-foreground",
+          active && "bg-primary text-primary-foreground shadow-sm hover:bg-primary hover:text-primary-foreground")}>
+                <n.icon className={cn("size-4 transition-transform group-hover:scale-110", active ? "text-primary-foreground" : "text-muted-foreground group-hover:text-foreground")} /> {n.label}
       </Link>
     );
   };
@@ -49,16 +48,16 @@ export function Shell({ title, children, actions }: { title: string; children: R
   return (
     <UserContext.Provider value={user}>
       <div className="flex min-h-screen flex-col md:flex-row">
-        <aside className="flex shrink-0 flex-wrap items-center gap-1 bg-slate-950 p-3 md:sticky md:top-0 md:h-screen md:w-52 md:flex-col md:flex-nowrap md:items-stretch">
-          <div className="mr-4 px-1 md:mb-5"><Logo light /></div>
+        <aside className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-background p-3 md:border-r md:border-b-0 md:sticky md:top-0 md:h-screen md:w-52 md:flex-col md:flex-nowrap md:items-stretch">
+          <div className="mr-4 px-1 md:mb-5"><Logo /></div>
           {MAIN.filter((n) => !n.admin || user.role === "admin").map(link)}
-          <div className="ml-auto flex items-center gap-2 rounded-xl md:mt-auto md:ml-0 md:border md:border-white/10 md:bg-white/5 md:p-2" data-testid="who">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-fuchsia-500 text-sm font-semibold text-white uppercase">{user.username.slice(0, 1)}</span>
+          <div className="ml-auto flex items-center gap-2 rounded-xl md:mt-auto md:ml-0 md:border md:bg-muted/50 md:p-2" data-testid="who">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-sm font-semibold text-background uppercase">{user.username.slice(0, 1)}</span>
             <span className="hidden min-w-0 flex-1 md:block">
-              <span className="block truncate text-sm font-medium text-white" title={user.username}>{user.username}</span>
-              <span className="block text-xs text-slate-400">{user.role === "admin" ? "Admin" : "User"}</span>
+              <span className="block truncate text-sm font-medium text-foreground" title={user.username}>{user.username}</span>
+              <span className="block text-xs text-muted-foreground">{user.role === "admin" ? "Admin" : "User"}</span>
             </span>
-            <Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out" className="text-slate-400 hover:bg-white/10 hover:text-white"
+            <Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out" className="text-muted-foreground hover:bg-background hover:text-foreground"
               onClick={() => api("/auth/logout", "POST").finally(() => (window.location.href = "/login/"))}>
               <LogOut />
             </Button>
@@ -68,7 +67,7 @@ export function Shell({ title, children, actions }: { title: string; children: R
           <div className="mb-4 flex flex-wrap items-end gap-3">
             <div className="min-w-0 flex-1">
               <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-                {here && <span className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><here.icon className="size-4" /></span>}
+                {here && <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-foreground"><here.icon className="size-4" /></span>}
                 {title}
               </h1>
               {here && <p className="mt-1 text-sm text-muted-foreground">{here.about}</p>}

@@ -14,10 +14,10 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground shadow-sm shadow-primary/30 hover:bg-primary/90 hover:shadow-md hover:shadow-primary/30 active:scale-[0.98]",
-        outline: "border bg-background shadow-xs hover:border-primary/40 hover:bg-primary/5 hover:text-primary active:scale-[0.98]",
-        ghost: "hover:bg-primary/5 hover:text-primary",
-        link: "text-primary underline-offset-4 hover:underline",
+        default: "bg-primary text-primary-foreground shadow-sm hover:bg-primary/85 hover:shadow-md active:scale-[0.98]",
+        outline: "border bg-background shadow-xs hover:border-foreground/30 hover:bg-muted active:scale-[0.98]",
+        ghost: "hover:bg-muted",
+        link: "underline underline-offset-4",
       },
       size: { default: "h-9 px-4", sm: "h-8 px-3", icon: "size-8" },
     },
@@ -30,7 +30,7 @@ export function Button({ className, variant, size, asChild, ...props }: React.Co
   return <Comp type={asChild ? undefined : "button"} className={cn(buttonVariants({ variant, size }), className)} {...props} />;
 }
 
-const field = "w-full min-w-0 rounded-lg border bg-background px-3 text-sm shadow-xs outline-none transition-colors hover:border-primary/40 focus-visible:border-primary focus-visible:ring-3 focus-visible:ring-ring/20 placeholder:text-muted-foreground disabled:opacity-50";
+const field = "w-full min-w-0 rounded-lg border bg-background px-3 text-sm shadow-xs outline-none transition-colors hover:border-foreground/30 focus-visible:border-foreground focus-visible:ring-3 focus-visible:ring-ring/10 placeholder:text-muted-foreground disabled:opacity-50";
 
 export function Input({ className, ...props }: React.ComponentProps<"input">) {
   return <input className={cn(field, "h-9", className)} {...props} />;
@@ -62,7 +62,7 @@ export function Badge({ className, variant = "outline", ...props }: React.Compon
     <span
       className={cn(
         "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium [&_svg]:size-3",
-        variant === "default" && "border-primary/20 bg-primary/10 text-primary",
+        variant === "default" && "bg-muted",
         variant === "muted" && "border-dashed text-muted-foreground",
         variant === "danger" && "border-danger/25 bg-danger/10 text-danger",
         variant === "warning" && "border-warning/25 bg-warning/10 text-warning",
@@ -105,14 +105,14 @@ export function TabsList({ className, ...props }: React.ComponentProps<typeof Ta
   return <TabsPrimitive.List className={cn("inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1", className)} {...props} />;
 }
 export function TabsTrigger({ className, ...props }: React.ComponentProps<typeof TabsPrimitive.Trigger>) {
-  return <TabsPrimitive.Trigger className={cn("cursor-pointer rounded-md px-3 py-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-primary data-[state=active]:shadow-xs", className)} {...props} />;
+  return <TabsPrimitive.Trigger className={cn("cursor-pointer rounded-md px-3 py-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs", className)} {...props} />;
 }
 export const TabsContent = TabsPrimitive.Content;
 
 export function Table({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <div className="w-full overflow-x-auto">
-      <table className={cn("w-full text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-primary/[0.03]", className)}>{children}</table>
+      <table className={cn("w-full text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-muted/60", className)}>{children}</table>
     </div>
   );
 }

@@ -253,7 +253,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
       <Notice strong>{error}</Notice>
       {!results && !busy && project && (
         <Card className="flex flex-col items-center justify-center gap-3 py-14 text-center" data-testid="trace-empty">
-          <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/15 to-fuchsia-500/15 text-primary"><Search className="size-6" /></span>
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-muted text-foreground"><Search className="size-6" /></span>
           <div className="font-medium">Trace an ID through {project.name}</div>
           <p className="max-w-md text-sm text-muted-foreground">Type a transaction, request or order ID above and press Search. You will see each of the {project.pods.length} steps in order, with its sentence and time.</p>
         </Card>
@@ -278,7 +278,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             {lines.map((l, i) => (
               <React.Fragment key={i}>
                 {i > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
-                <span className={cn("rounded-full border px-2 py-0.5", l.found ? "border-primary/20 bg-primary/10 font-medium text-primary" : "border-dashed text-muted-foreground", l.error && "border-danger/30 bg-danger/10 text-danger")}>{l.name}</span>
+                <span className={cn("rounded-full border px-2 py-0.5", l.found ? "border-success/25 bg-success/10 font-medium text-success" : "border-dashed text-muted-foreground", l.error && "border-danger/30 bg-danger/10 text-danger")}>{l.name}</span>
               </React.Fragment>
             ))}
           </div>
@@ -287,12 +287,12 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             {lines.map((l, i) => (
               <li key={i} className="relative pl-8" data-testid="project-line">
                 {i < lines.length - 1 && <span className="absolute top-5 bottom-0 left-[0.6rem] w-px bg-border" />}
-                <span className={cn("absolute top-1.5 left-0 flex size-5 items-center justify-center rounded-full border text-[10px] font-semibold", l.found ? "border-primary bg-primary text-primary-foreground shadow-sm shadow-primary/30" : "border-dashed bg-background text-muted-foreground", l.error && "border-danger bg-danger shadow-danger/30")}>{i + 1}</span>
+                <span className={cn("absolute top-1.5 left-0 flex size-5 items-center justify-center rounded-full border text-[10px] font-semibold", l.found ? "border-success bg-success text-white shadow-sm" : "border-dashed bg-background text-muted-foreground", l.error && "border-danger bg-danger text-white")}>{i + 1}</span>
                 <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} aria-expanded={open === i}
                   className={cn("grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-md px-2 py-1.5 text-left", l.found && "cursor-pointer hover:bg-muted")}>
                   <span className="min-w-0">
                     <span className="block text-xs text-muted-foreground">{l.name}</span>
-                    <span className={cn("block text-sm [overflow-wrap:anywhere]", !l.found && "text-muted-foreground", l.error && "font-semibold")}>{l.found ? l.text : "Not reached"}</span>
+                    <span className={cn("block text-sm [overflow-wrap:anywhere]", !l.found && "text-muted-foreground", l.error && "font-semibold text-danger")}>{l.found ? l.text : "Not reached"}</span>
                   </span>
                   <span className="flex items-center gap-2 pt-1 font-mono text-xs whitespace-nowrap">
                     {clock(l.timestamp)}
