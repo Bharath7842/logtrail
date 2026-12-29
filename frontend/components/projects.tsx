@@ -267,7 +267,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
       {results && (
         <Card className="flex min-h-[60vh] min-w-0 flex-col gap-3 p-4" data-testid="project-result">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            {lines.length > 0 && <Badge variant={flow.level === "error" ? "danger" : "success"} className="text-sm" data-testid="project-status">{flow.status}</Badge>}
+            {lines.length > 0 && <Badge variant={flow.level === "error" ? "danger" : "default"} className="text-sm" data-testid="project-status">{flow.status}</Badge>}
             <div className="ml-auto flex rounded-md border p-0.5 text-xs" role="tablist">
               {lines.length > 0 && <button role="tab" aria-selected={tab === "steps"} onClick={() => setTab("steps")} className={cn("cursor-pointer rounded px-2 py-1", tab === "steps" && "bg-muted font-medium")}>Steps</button>}
               <button role="tab" aria-selected={tab === "all"} onClick={() => setTab("all")} data-testid="all-lines-tab" className={cn("cursor-pointer rounded px-2 py-1", (tab === "all" || !lines.length) && "bg-muted font-medium")}>All lines ({results.summary.matches})</button>
@@ -278,7 +278,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             {lines.map((l, i) => (
               <React.Fragment key={i}>
                 {i > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
-                <span className={cn("rounded-full border px-2 py-0.5", l.found ? "border-success/25 bg-success/10 font-medium text-success" : "border-dashed text-muted-foreground", l.error && "border-danger/30 bg-danger/10 text-danger")}>{l.name}</span>
+                <span className={cn("rounded-full border px-2 py-0.5", l.found ? "bg-muted font-medium" : "border-dashed text-muted-foreground", l.error && "border-danger/40")}>{l.name}</span>
               </React.Fragment>
             ))}
           </div>
@@ -287,12 +287,12 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             {lines.map((l, i) => (
               <li key={i} className="relative pl-8" data-testid="project-line">
                 {i < lines.length - 1 && <span className="absolute top-5 bottom-0 left-[0.6rem] w-px bg-border" />}
-                <span className={cn("absolute top-1.5 left-0 flex size-5 items-center justify-center rounded-full border text-[10px] font-semibold", l.found ? "border-success bg-success text-white shadow-sm" : "border-dashed bg-background text-muted-foreground", l.error && "border-danger bg-danger text-white")}>{i + 1}</span>
+                <span className={cn("absolute top-1.5 left-0 flex size-5 items-center justify-center rounded-full border text-[10px] font-semibold", l.found ? "border-foreground bg-foreground text-background shadow-sm" : "border-dashed bg-background text-muted-foreground", l.error && "border-danger bg-danger")}>{i + 1}</span>
                 <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} aria-expanded={open === i}
                   className={cn("grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-md px-2 py-1.5 text-left", l.found && "cursor-pointer hover:bg-muted")}>
                   <span className="min-w-0">
                     <span className="block text-xs text-muted-foreground">{l.name}</span>
-                    <span className={cn("block text-sm [overflow-wrap:anywhere]", !l.found && "text-muted-foreground", l.error && "font-semibold text-danger")}>{l.found ? l.text : "Not reached"}</span>
+                    <span className={cn("block text-sm [overflow-wrap:anywhere]", !l.found && "text-muted-foreground", l.error && "font-semibold")}>{l.found ? l.text : "Not reached"}</span>
                   </span>
                   <span className="flex items-center gap-2 pt-1 font-mono text-xs whitespace-nowrap">
                     {clock(l.timestamp)}

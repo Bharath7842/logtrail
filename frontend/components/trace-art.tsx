@@ -1,9 +1,9 @@
 /** The sign-in picture: one ID travelling through four pods, each pod lighting up its log line as it passes. */
 const PODS = [
-  { x: 40, y: 60, name: "mnp-intake", line: "Port request PRT-4821 received" },
-  { x: 260, y: 150, name: "mnp-donor-operator", line: "UPC issued for PRT-4821" },
-  { x: 40, y: 270, name: "mnp-clearinghouse", line: "PRT-4821 forwarded to donor" },
-  { x: 260, y: 370, name: "mnp-network", line: "Routing updated PRT-4821" },
+  { x: 40, y: 60, name: "api-gateway", line: "POST /orders req=REQ-4821 202" },
+  { x: 260, y: 150, name: "order-service", line: "Order created for REQ-4821" },
+  { x: 40, y: 270, name: "payment-service", line: "Payment captured REQ-4821" },
+  { x: 260, y: 370, name: "notify-service", line: "Receipt sent for REQ-4821" },
 ];
 const ROUTE = "M130 100 C 250 100, 250 190, 350 190 S 250 310, 130 310 S 250 410, 350 410";
 const NOISE = ["INFO heartbeat ok seq=54", "DEBUG pool size=8 idle=6", "INFO GET /health 200 2ms"];
