@@ -90,8 +90,16 @@ export function importSteps(input: unknown, workloads: string[]): Imported {
 }
 
 /** The skill (or prompt) for Claude Code: what logtrail needs and how to find it in the code. */
-export function skillMarkdown(project: string, namespace: string, workloads: string[]): string {
-  const pods = workloads.map((w) => `- \`${short(w)}\`${w !== short(w) ? ` (${w})` : ""}`).join("\n") || "- (press Get pods in logtrail first, then download again)";
+export function skillMarkdown(project: string, namespace: string, workloads: string[], current: ProjectPod[] = []): string {
+  const ordered = current.length > 0;
+  const pods = workloads.map((w, i) => `${ordered ? `${i + 1}.` : "-"} \`${short(w)}\`${w !== short(w) ? ` (${w})` : ""}`).join("\n") || "- (press Get pods in logtrail first, then download again)";
+  const set = current.filter((p) => p.line_has || p.script);
+  const known = set.length
+    ? `\n\n## Steps already set in logtrail\n\nKeep these if the code agrees, correct them if it doesn't, and add the steps that are missing:\n\n${set.map((p) => `- \`${short(p.workload)}\`: line has \`${p.line_has || "(any line)"}\`, script "${p.script}"`).join("\n")}`
+    : "";
+  const order = ordered
+    ? "These are the only pods to use, listed in the order a request goes through them. Keep that order. A pod can have another step later on, when the request comes back to it.\n\n"
+    : "";
   const name = project.trim() || "my project";
   return `---
 name: logtrail-steps
@@ -109,14 +117,14 @@ logtrail follows one ID (a transaction, request or order ID) through the pods be
 
 ## Pods
 
-${pods}
+${order}${pods}${known}
 
 ## What to do
 
 1. For each pod, find its code: a folder, module, service or chart named like the pod. If you can't find a pod's code, leave it out and name it in your summary.
 2. In that code, find the log statements that write the business ID (fields or variables such as transactionId, requestId, orderId or correlationId, including values put in a logging context or MDC).
 3. Keep the statements that mark a real step of the request: received, validated, sent on, answered, completed, rejected or failed. One pod can have several steps. Leave out debug and heartbeat lines.
-4. Put every step in the order a request moves through the system, across all pods.
+4. Put every step in the order a request moves through the system${ordered ? ", following the pod order above" : ", across all pods"}.
 5. Take **line_has** from the fixed text in the log call itself. Check that the same text is written each time that step happens, and that other log lines of that pod don't contain it.
 6. Write the steps to \`logtrail-steps.json\` in the folder you were started in, with exactly this shape and nothing else in the file:
 

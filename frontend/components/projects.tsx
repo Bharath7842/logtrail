@@ -69,7 +69,9 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
   async function downloadSkill() {
     setMessage("");
     try {
-      const md = skillMarkdown(draft.name, draft.namespace ?? "", await workloads());
+      // The pods kept in setup, in their order; with none kept yet, every pod of the namespace.
+      const kept = [...new Set(draft.pods.map((p) => p.workload))];
+      const md = kept.length ? skillMarkdown(draft.name, draft.namespace ?? "", kept, draft.pods) : skillMarkdown(draft.name, draft.namespace ?? "", await workloads());
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
       a.download = "SKILL.md";
