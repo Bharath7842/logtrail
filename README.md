@@ -31,7 +31,7 @@ random one and prints it once in its log.)
    every check passes. The page shows the kubectl commands that make the token.
 2. **Projects**: **New project**, pick the cluster and namespace, **Get pods**, keep the pods you need, put them in
    order and write a script for each step.
-3. **Trace**: pick the project and search any ID. **Edit setup** there changes its pods and scripts.
+3. **Trace**: pick the project and search any ID. **Edit pod order** there changes its pods and scripts.
 
 ### Users
 
@@ -87,7 +87,7 @@ kubectl -n logtrail rollout restart deployment/logtrail && kubectl -n logtrail r
 1. On **Trace**, pick the project (see Projects below), type the ID and the time: 1 hour to 7 days ago, or
    **Around a time** (UTC) plus or minus some hours.
 2. Press **Search**. You get a status (such as "error seen in mnp-donor-operator") and one row per step in your
-   order, with the script's sentence; open a row to see its log lines. **Edit setup** changes the project's pods and scripts.
+   order, with the script's sentence; open a row to see its log lines. **Edit pod order** changes the project's pods and scripts.
 3. With no project yet, Trace offers **New project**.
 4. **All lines** shows every matching log line by pod, with downloads (TXT, JSON, CSV). **Options** sets the match
    (whole ID, part of text, regular expression), upper and lower case, and earlier container runs.

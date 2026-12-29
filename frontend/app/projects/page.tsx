@@ -58,7 +58,7 @@ function Screen() {
               </div>
               <div className="mt-auto flex gap-2 pt-1">
                 <Button size="sm" asChild className="flex-1"><Link href={`/trace/?project=${p.id}`}><Route /> Trace</Link></Button>
-                <Button size="sm" variant="outline" onClick={() => setEditing(p)}><Pencil /> Edit setup</Button>
+                <Button size="sm" variant="outline" onClick={() => setEditing(p)}><Pencil /> Edit pod order</Button>
               </div>
             </Card>
           ))}

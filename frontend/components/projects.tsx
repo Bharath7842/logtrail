@@ -289,7 +289,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
                 </>
               )}
               <Button type="submit" disabled={busy || !value.trim() || !time}><Search /> {busy ? "Searching…" : "Search"}</Button>
-              <Button variant="outline" onClick={onEdit}><Pencil /> Edit setup</Button>
+              <Button variant="outline" onClick={onEdit}><Pencil /> Edit pod order</Button>
               <Button variant="ghost" onClick={() => setOptions(!options)} aria-expanded={options}><SlidersHorizontal /> Options</Button>
             </>
           )}
