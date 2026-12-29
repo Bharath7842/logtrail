@@ -35,6 +35,8 @@ struct Row {
     utc_offset: String,
     #[sqlx(default)]
     owner_id: String,
+    #[sqlx(default)]
+    auth: String,
 }
 
 impl From<Row> for Server {
@@ -51,6 +53,7 @@ impl From<Row> for Server {
             log_paths: serde_json::from_str(&r.log_paths).unwrap_or_default(),
             utc_offset: r.utc_offset,
             owner_id: r.owner_id,
+            auth: if r.auth.is_empty() { "key".into() } else { r.auth },
         }
     }
 }
@@ -83,7 +86,19 @@ pub struct Server {
     pub utc_offset: String,
     /// Who added it; '' for servers added before servers had owners (the admin's).
     pub owner_id: String,
+    /// "password" (sealed in key_encrypted) or "key" (servers added before passwords).
+    pub auth: String,
 }
+
+impl Server {
+    pub fn uses_password(&self) -> bool {
+        self.kind == "ssh" && self.auth == "password"
+    }
+}
+
+/// When ssh asks for the password, it runs this program again with these set, and it prints the password.
+pub const ASKPASS_FLAG: &str = "LOGTRAIL_ASKPASS";
+pub const ASKPASS_SECRET: &str = "LOGTRAIL_SSH_PASSWORD";
 
 /// What a search asks the server's grep for: the searched values and how to match them.
 pub struct GrepQuery {
@@ -125,10 +140,15 @@ pub struct Check {
 }
 
 /// SSH's own words for the usual failures, turned into what to do about them.
-pub fn plain_ssh_error(stderr: &str) -> String {
+pub fn plain_ssh_error(stderr: &str, password: bool) -> String {
     let e = stderr.trim();
     let lower = e.to_lowercase();
-    let what = if lower.contains("permission denied") {
+    let key_only = lower.contains("permission denied (publickey)");
+    let what = if password && key_only {
+        "This server takes only SSH keys, not passwords. Turn on PasswordAuthentication in /etc/ssh/sshd_config on the server."
+    } else if password && lower.contains("permission denied") {
+        "The server did not accept this user name and password."
+    } else if lower.contains("permission denied") {
         "The server did not accept the key for this user. Check the user name, and that the public key is in ~/.ssh/authorized_keys on the server."
     } else if lower.contains("could not resolve") || lower.contains("name or service not known") || lower.contains("nodename nor servname") {
         "The host name was not found. Check the spelling, or use the IP address."
@@ -203,6 +223,8 @@ pub struct Session<'a> {
     tools: tokio::sync::OnceCell<Tools>,
     /// A key pasted into the app is written here for the life of the session only.
     temp_key: Option<PathBuf>,
+    /// Given to ssh through this program as its password helper, never on the command line.
+    password: Option<String>,
     known_hosts: PathBuf,
     data_dir: PathBuf,
 }
@@ -221,13 +243,17 @@ impl<'a> Session<'a> {
             server,
             tools: tokio::sync::OnceCell::new(),
             temp_key: None,
+            password: None,
             known_hosts: data_dir.join("known_hosts"),
             data_dir: data_dir.to_path_buf(),
         };
         if server.kind == "ssh" {
             check_name(&server.host, "Host")?;
             check_name(&server.username, "User name")?;
-            if let Some(mut key) = key {
+            if server.uses_password() {
+                let secret = key.context("The password for this server is missing; delete it and add it again")?;
+                session.password = Some(String::from_utf8(secret).context("the saved password can't be read")?);
+            } else if let Some(mut key) = key {
                 if !key.ends_with(b"\n") {
                     key.push(b'\n');
                 }
@@ -247,9 +273,28 @@ impl<'a> Session<'a> {
 
     fn ssh(&self, remote: String) -> Command {
         let mut c = Command::new("ssh");
+        if let Some(password) = &self.password {
+            // ssh asks this program for the password (OpenSSH 8.4 or later), so it never shows in a process list.
+            let me = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
+            c.env("SSH_ASKPASS", me)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env("DISPLAY", std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into()))
+                .env(ASKPASS_FLAG, "1")
+                .env(ASKPASS_SECRET, password);
+            c.args([
+                "-o",
+                "BatchMode=no",
+                "-o",
+                "PreferredAuthentications=password,keyboard-interactive",
+                "-o",
+                "PubkeyAuthentication=no",
+                "-o",
+                "NumberOfPasswordPrompts=1",
+            ]);
+        } else {
+            c.args(["-o", "BatchMode=yes"]);
+        }
         c.args([
-            "-o",
-            "BatchMode=yes",
             "-o",
             "ConnectTimeout=10",
             "-o",
@@ -292,7 +337,7 @@ impl<'a> Session<'a> {
             Err(_) => (false, "The server did not answer in time. A firewall or VPN may be in the way.".to_string()),
             Ok(Err(e)) => (false, format!("Could not run ssh on this machine: {e}. Install the OpenSSH client.")),
             Ok(Ok(out)) if out.status.success() => (true, format!("Signed in as {}.", self.server.username)),
-            Ok(Ok(out)) => (false, plain_ssh_error(&String::from_utf8_lossy(&out.stderr))),
+            Ok(Ok(out)) => (false, plain_ssh_error(&String::from_utf8_lossy(&out.stderr), self.server.uses_password())),
         };
         Check {
             name: "Reach the server and sign in".into(),
@@ -336,7 +381,7 @@ impl<'a> Session<'a> {
                 .context("cannot run the command")?;
             // ssh itself exits with 255.
             if out.status.code() == Some(255) {
-                bail!("{}", plain_ssh_error(&String::from_utf8_lossy(&out.stderr)));
+                bail!("{}", plain_ssh_error(&String::from_utf8_lossy(&out.stderr), self.server.uses_password()));
             }
             let found: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect();
             if found.is_empty() {
@@ -391,6 +436,7 @@ impl<'a> Session<'a> {
             }
         });
         Ok(FileStream {
+            password: self.server.uses_password(),
             child,
             reader: Some(Box::pin(BufReader::new(reader))),
             no_match_ok: true,
@@ -407,6 +453,7 @@ impl<'a> Session<'a> {
         let mut child = self.command(program, &args).spawn().context("cannot run the command")?;
         let stdout = child.stdout.take().context("no output")?;
         Ok(FileStream {
+            password: self.server.uses_password(),
             child,
             reader: Some(Box::pin(BufReader::with_capacity(64 * 1024, stdout))),
             no_match_ok: false,
@@ -419,6 +466,7 @@ pub struct FileStream {
     pub reader: Option<Pin<Box<dyn AsyncBufRead + Send>>>,
     /// grep exits with 1 when nothing matched, which is not a failure.
     no_match_ok: bool,
+    password: bool,
 }
 
 impl FileStream {
@@ -430,7 +478,7 @@ impl FileStream {
         }
         let status = self.child.wait().await?;
         if status.code() == Some(255) {
-            bail!("{}", plain_ssh_error(&err));
+            bail!("{}", plain_ssh_error(&err, self.password));
         }
         let fine = status.success() || (self.no_match_ok && status.code() == Some(1));
         anyhow::ensure!(fine, "could not read the file: {}", err.trim());
@@ -471,6 +519,8 @@ mod tests {
             find_args("/var/log/app/*.log", Some(90)),
             ["-H", "/var/log/app", "-maxdepth", "1", "-type", "f", "-name", "*.log", "-mmin", "-90"]
         );
-        assert!(plain_ssh_error("user@h: Permission denied (publickey).").starts_with("The server did not accept the key"));
+        assert!(plain_ssh_error("user@h: Permission denied (publickey).", false).starts_with("The server did not accept the key"));
+        assert!(plain_ssh_error("user@h: Permission denied (publickey,password).", true).starts_with("The server did not accept this user name and password"));
+        assert!(plain_ssh_error("user@h: Permission denied (publickey).", true).starts_with("This server takes only SSH keys"));
     }
 }

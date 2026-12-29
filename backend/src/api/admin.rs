@@ -177,7 +177,7 @@ pub async fn servers(State(state): State<AppState>, user: User) -> AppResult<Jso
             .filter(|s| user.can_server(s.id))
             .map(|s| {
                 json!({"id": s.id, "name": s.name, "kind": s.kind, "host": s.host, "port": s.port, "username": s.username,
-            "key_path": s.key_path, "has_key": s.key_encrypted.is_some(), "log_paths": s.log_paths, "utc_offset": s.utc_offset,
+            "key_path": s.key_path, "has_key": s.key_encrypted.is_some(), "auth": s.auth, "log_paths": s.log_paths, "utc_offset": s.utc_offset,
             "mine": s.owner_id == user.id.to_string()})
             })
             .collect(),
@@ -194,10 +194,9 @@ pub struct NewServer {
     port: Option<i32>,
     #[serde(default)]
     username: String,
+    /// Servers sign in with a user name and password.
     #[serde(default)]
-    key_path: String,
-    #[serde(default)]
-    private_key: String,
+    password: String,
     log_paths: Vec<String>,
     #[serde(default)]
     utc_offset: String,
@@ -207,8 +206,7 @@ fn ssh() -> String {
     "ssh".into()
 }
 
-/// Checks the form and turns it into a server (not saved). Only an admin may read this machine's files
-/// or use a key file on this machine; everyone else pastes a key.
+/// Checks the form and turns it into a server (not saved). Only an admin may read this machine's files.
 fn server_from(new: &NewServer, user: &User) -> Result<server::Server, AppError> {
     let bad = |e: anyhow::Error| AppError::BadRequest(e.to_string());
     let paths: Vec<String> = new.log_paths.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
@@ -222,18 +220,16 @@ fn server_from(new: &NewServer, user: &User) -> Result<server::Server, AppError>
         "ssh" => {
             check_name(new.host.trim(), "Host").map_err(bad)?;
             check_name(new.username.trim(), "User name").map_err(bad)?;
-            if new.private_key.trim().is_empty() && new.key_path.trim().is_empty() {
-                return Err(AppError::BadRequest("Paste the private key that signs in to this server".into()));
+            if new.password.is_empty() {
+                return Err(AppError::BadRequest("Enter the password of this user".into()));
+            }
+            if new.password.len() > 1000 || new.password.contains(['\n', '\r', '\0']) {
+                return Err(AppError::BadRequest("The password can't have line breaks".into()));
             }
         }
         "local" if user.is_admin() => {}
         "local" => return Err(AppError::Forbidden),
         _ => return Err(AppError::BadRequest("Kind must be ssh or local".into())),
-    }
-    if !new.key_path.trim().is_empty() && !user.is_admin() {
-        return Err(AppError::BadRequest(
-            "Paste the private key; a key file on this machine is for the admin".into(),
-        ));
     }
     let utc_offset = if new.utc_offset.trim().is_empty() {
         "+00:00".to_string()
@@ -254,11 +250,12 @@ fn server_from(new: &NewServer, user: &User) -> Result<server::Server, AppError>
         host: new.host.trim().to_string(),
         port,
         username: new.username.trim().to_string(),
-        key_path: new.key_path.trim().to_string(),
+        key_path: String::new(),
         key_encrypted: None,
         log_paths: paths,
         utc_offset,
         owner_id: user.id.to_string(),
+        auth: if new.kind == "ssh" { "password".into() } else { String::new() },
     })
 }
 
@@ -321,21 +318,21 @@ async fn server_checks(state: &AppState, server: &server::Server, key: Option<Ve
 /// Connect's check, before anything is saved.
 pub async fn try_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
     let server = server_from(&new, &user)?;
-    let key = (!new.private_key.trim().is_empty()).then(|| new.private_key.trim().as_bytes().to_vec());
+    let key = (!new.password.is_empty()).then(|| new.password.as_bytes().to_vec());
     let (connected, checks, files) = server_checks(&state, &server, key).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
     Ok(Json(json!({ "connected": connected, "checks": checks, "files": files })))
 }
 
 pub async fn create_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
     let s = server_from(&new, &user)?;
-    let key = if new.private_key.trim().is_empty() {
+    let key = if new.password.is_empty() {
         String::new()
     } else {
-        STANDARD.encode(state.vault.seal(new.private_key.trim().as_bytes())?)
+        STANDARD.encode(state.vault.seal(new.password.as_bytes())?)
     };
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO servers (id, name, kind, host, port, username, key_path, key_encrypted, log_paths, utc_offset, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+        "INSERT INTO servers (id, name, kind, host, port, username, key_path, key_encrypted, log_paths, utc_offset, owner_id, auth) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
     )
     .bind(id.to_string())
     .bind(&s.name)
@@ -348,6 +345,7 @@ pub async fn create_server(State(state): State<AppState>, user: User, Json(new):
     .bind(serde_json::to_string(&s.log_paths).map_err(anyhow::Error::from)?)
     .bind(&s.utc_offset)
     .bind(user.id.to_string())
+    .bind(&s.auth)
     .execute(&state.db)
     .await?;
     audit(&state.db, &user.username, "add server", &format!("{} {}", s.name, s.log_paths.join(" "))).await;

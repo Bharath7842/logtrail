@@ -45,6 +45,11 @@ fn screens() -> Option<PathBuf> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Run by ssh as its password helper: print the server's password and stop.
+    if std::env::var(logtrail::sources::server::ASKPASS_FLAG).as_deref() == Ok("1") {
+        println!("{}", std::env::var(logtrail::sources::server::ASKPASS_SECRET).unwrap_or_default());
+        return Ok(());
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();

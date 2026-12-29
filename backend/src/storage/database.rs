@@ -39,6 +39,7 @@ pub async fn connect(url: &str) -> anyhow::Result<Db> {
         "ALTER TABLE projects ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE cloud_connections ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE servers ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE servers ADD COLUMN auth TEXT NOT NULL DEFAULT 'key'",
     ] {
         let _ = sqlx::raw_sql(column).execute(&pool).await;
     }

@@ -26,16 +26,14 @@ function CheckList({ tried }: { tried: Tried }) {
   );
 }
 
-const SETUP = `# On your computer: a key without a passphrase, just for logtrail
-ssh-keygen -t ed25519 -N "" -f logtrail_key -C logtrail
-# logtrail_key is the private key to paste here.
-
-# On the server, once: a user that can read the log folders
+const SETUP = `# On the server, once: a user that can read the log folders
 sudo useradd -m logtrail
+sudo passwd logtrail                 # the password you enter here
 sudo usermod -aG adm logtrail        # adm can read /var/log on most systems
-sudo -u logtrail mkdir -p -m 700 ~logtrail/.ssh
-# Put the public key (logtrail_key.pub) on the server:
-echo "ssh-ed25519 AAAA… logtrail" | sudo -u logtrail tee -a ~logtrail/.ssh/authorized_keys`;
+
+# Password sign-in must be on in /etc/ssh/sshd_config:
+#   PasswordAuthentication yes
+sudo systemctl reload sshd           # or: sudo systemctl reload ssh`;
 
 function Screen() {
   const user = useUser();
@@ -104,11 +102,10 @@ function Screen() {
                   <Label>Port<Input name="port" type="number" defaultValue={22} /></Label>
                 </div>
                 <Label>User<Input name="username" required autoComplete="off" placeholder="logtrail" /></Label>
-                <Label>Private key
-                  <Textarea name="private_key" required={!admin} className="font-mono text-xs" spellCheck={false} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" />
-                  <span className="text-xs font-normal text-muted-foreground">A key without a passphrase. It is stored encrypted.</span>
+                <Label>Password
+                  <Input name="password" type="password" required autoComplete="new-password" />
+                  <span className="text-xs font-normal text-muted-foreground">Stored encrypted. Only logtrail uses it, to sign in to this server.</span>
                 </Label>
-                {admin && <Label>Or a key file on the machine running logtrail<Input name="key_path" placeholder="/keys/id_ed25519" /></Label>}
               </>
             )}
             <Label>Log folders, one per line
@@ -120,7 +117,7 @@ function Screen() {
             </Label>
             {kind === "ssh" && (
               <details className="rounded-md border p-2 text-xs">
-                <summary className="cursor-pointer font-medium">How to set up a user and key</summary>
+                <summary className="cursor-pointer font-medium">How to set up a user</summary>
                 <p className="mt-2">logtrail only reads: it lists files and runs grep in these folders, nothing else. The server&apos;s host key is remembered on the first connect, and a changed key is refused.</p>
                 <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[11px] leading-4">{SETUP}</pre>
                 <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigator.clipboard?.writeText(SETUP)}>Copy commands</Button>
