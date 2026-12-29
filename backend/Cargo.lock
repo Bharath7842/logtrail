@@ -2229,6 +2229,7 @@ dependencies = [
  "argon2",
  "aws-config",
  "aws-credential-types",
+ "aws-lc-rs",
  "aws-sdk-eks",
  "aws-sdk-sts",
  "aws-sigv4",

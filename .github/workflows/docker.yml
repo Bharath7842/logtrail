@@ -69,9 +69,6 @@ jobs:
       - run: npm ci && npm run build
         working-directory: frontend
         env: { NEXT_TELEMETRY_DISABLED: "1" }
-      # aws-lc (the TLS library) needs NASM to build on Windows.
-      - if: runner.os == 'Windows'
-        uses: ilammy/setup-nasm@v1
       - run: cargo build --release --locked
         working-directory: backend
       - name: Put the folder together
@@ -81,6 +78,19 @@ jobs:
           cp "backend/target/release/${{ matrix.exe }}" "dist/${{ matrix.name }}/"
           cp -r frontend/out "dist/${{ matrix.name }}/web"
           cp "packaging/${{ matrix.start }}" packaging/README.txt "dist/${{ matrix.name }}/"
+      # Start the program from the folder, as a user would, and sign in, before anything is published.
+      - name: Check that it starts and signs in
+        shell: bash
+        run: |
+          cd "dist/${{ matrix.name }}"
+          DATA_DIR="$RUNNER_TEMP/logtrail-data" BIND=127.0.0.1:8090 APP_ADMIN_PASSWORD=check-password-123 "./${{ matrix.exe }}" > "$RUNNER_TEMP/start.log" 2>&1 &
+          ok=
+          for _ in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:8090/trace/ && ok=1 && break; sleep 1; done
+          login=$(curl -s -X POST -H 'x-requested-with: t' -H 'content-type: application/json' -d '{"username":"admin","password":"check-password-123"}' http://127.0.0.1:8090/api/auth/login || true)
+          echo "screens: ${ok:-no}  sign-in: $login"
+          kill $! 2>/dev/null || true
+          if [ "${{ runner.os }}" = "Windows" ]; then taskkill //F //IM logtrail.exe >/dev/null 2>&1 || true; fi
+          if [ -z "$ok" ] || [[ "$login" != *'"ok":true'* ]]; then cat "$RUNNER_TEMP/start.log"; exit 1; fi
       - name: Zip it
         shell: pwsh
         run: Compress-Archive -Path "dist/${{ matrix.name }}" -DestinationPath "dist/${{ matrix.name }}.zip"

@@ -24,6 +24,15 @@ fn secret_file(path: &std::path::Path) -> anyhow::Result<String> {
     Ok(key)
 }
 
+/// Windows gives full paths as \\?\C:\..., which a SQLite URL can't hold (the "?" starts its options);
+/// the plain C:\... form means the same folder.
+fn plain(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
+        _ => path,
+    }
+}
+
 /// Without STATIC_DIR, the screens are found where a download or a source checkout keeps them:
 /// a "web" folder next to the program or in the current folder, or the built frontend.
 fn screens() -> Option<PathBuf> {
@@ -43,8 +52,10 @@ async fn main() -> anyhow::Result<()> {
 
     let data_dir = PathBuf::from(env("DATA_DIR").unwrap_or_else(|| "data".into()));
     tokio::fs::create_dir_all(&data_dir).await?;
-    let data_dir = tokio::fs::canonicalize(&data_dir).await?;
-    let db = database::connect(&env("DATABASE_URL").unwrap_or_else(|| format!("sqlite://{}/logtrail.db?mode=rwc", data_dir.display()))).await?;
+    let data_dir = plain(tokio::fs::canonicalize(&data_dir).await?);
+    // SQLite URLs take forward slashes, also on Windows (sqlite://C:/logtrail/data/logtrail.db).
+    let db_url = format!("sqlite://{}/logtrail.db?mode=rwc", data_dir.display().to_string().replace('\\', "/"));
+    let db = database::connect(&env("DATABASE_URL").unwrap_or(db_url)).await?;
     let vault = Vault::new(&match env("APP_SECRET_KEY") {
         Some(key) => key,
         None => secret_file(&data_dir.join("secret.key"))?,

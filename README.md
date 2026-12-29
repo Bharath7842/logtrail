@@ -39,15 +39,23 @@ the program, so keep that folder when you unzip a newer version. Stop it with Ct
 Clusters, projects and Trace work the same as in Docker. Reading log files on the same Windows machine isn't
 supported; log files on other servers over SSH are, with Windows' built-in OpenSSH.
 
-To run it from the source instead, install Rust and Node.js 22, then:
+**From the source code** (no zip, no Docker). Install once:
+
+- **Windows:** [Git](https://git-scm.com), [Node.js 22](https://nodejs.org) and Rust from [rustup.rs](https://rustup.rs)
+  (when the Rust installer asks, let it install the Visual Studio C++ build tools). Open a new window afterwards.
+- **macOS:** `xcode-select --install`, then Node.js 22 and Rust as above.
+
+Then, in the cloned repository:
 
 ```bash
-cd frontend && npm ci && npm run build && cd ..
-cd backend && APP_ADMIN_PASSWORD=logtrail-admin cargo run --release
+scripts\run.bat          # Windows (or double-click it)
+scripts/run.sh           # macOS and Linux
 ```
 
-(In PowerShell: `$env:APP_ADMIN_PASSWORD="logtrail-admin"; cargo run --release`.) logtrail finds the built screens
-in `frontend/out` by itself.
+The first start builds the screens and compiles the server, which takes a few minutes; later starts are quick.
+After pulling new code, run it with `-Rebuild` (Windows) or `--rebuild` (macOS, Linux) so the screens are rebuilt
+too. Data is kept in the `data` folder at the top of the repository, and it opens on http://localhost:8080 with
+**admin** / **logtrail-admin**.
 
 ### Simple workflow
 
