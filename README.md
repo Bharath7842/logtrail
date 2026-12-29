@@ -41,6 +41,40 @@ docker run -d --name logtrail -p 127.0.0.1:8080:8080 -v logtrail-data:/data ghcr
 docker logs logtrail
 ```
 
+## Upgrading safely
+
+Your clusters, tokens, projects, users and history live in the data volume (`/data` in the container: the
+`logtrail.db` SQLite file and `secret.key`, which decrypts the stored tokens). An upgrade replaces only the
+container, so the data stays.
+
+**Docker compose** (the volume is `logtrail-data` in `docker-compose.yml`):
+
+```bash
+# 1. Back up first: copies /data (database and secret.key) to ./logtrail-backup-<date>
+docker compose stop logtrail && docker compose cp logtrail:/data ./logtrail-backup-$(date +%F) && docker compose start logtrail
+
+# 2. Upgrade: get the new image and recreate the container; the volume is kept
+docker compose pull && docker compose up -d      # or, when you build it yourself: git pull && docker compose up -d --build
+```
+
+> **Never run `docker compose down -v`** (or `docker volume rm` / `docker volume prune` on this volume): `-v`
+> deletes the volume, and with it every cluster, project, user and search. A plain `docker compose down` is safe.
+
+To restore a backup: `docker compose stop logtrail && docker compose cp ./logtrail-backup-<date>/. logtrail:/data && docker compose start logtrail`.
+
+**Kubernetes** (`deploy/kubernetes.yaml`, data on the `logtrail-data` PersistentVolumeClaim):
+
+```bash
+# Back up first: copies /data out of the running pod
+kubectl -n logtrail cp $(kubectl -n logtrail get pod -l app=logtrail -o name | cut -d/ -f2):/data ./logtrail-backup-$(date +%F)
+# Upgrade: the new pod pulls :latest again and mounts the same claim
+kubectl -n logtrail rollout restart deployment/logtrail && kubectl -n logtrail rollout status deployment/logtrail
+```
+
+> **Never delete the `logtrail-data` PersistentVolumeClaim** or the `logtrail` namespace, and don't run
+> `kubectl delete -f deploy/kubernetes.yaml`: either removes the claim and its data. Re-applying the file with
+> `kubectl apply` is safe. Keep the `APP_SECRET_KEY` in the `logtrail` secret unchanged, or stored tokens can't be read.
+
 ## Trace a transaction
 
 1. Pick the log source: **Kubernetes pods** (cluster, namespace, pods) or **Server log files**.
