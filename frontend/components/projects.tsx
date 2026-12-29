@@ -249,13 +249,25 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             <CheckRow label="Include earlier container runs" checked={previous} onChange={setPrevious} />
           </div>
         )}
-        {progress && <p className="mt-2 text-sm text-muted-foreground">{progress.done} of {progress.total} logs read, {progress.matches} lines found</p>}
       </Card>
       <Notice strong>{error}</Notice>
+      {!results && !busy && project && (
+        <Card className="flex flex-col items-center justify-center gap-3 py-14 text-center" data-testid="trace-empty">
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500/15 to-fuchsia-500/15 text-primary"><Search className="size-6" /></span>
+          <div className="font-medium">Trace an ID through {project.name}</div>
+          <p className="max-w-md text-sm text-muted-foreground">Type a transaction, request or order ID above and press Search. You will see each of the {project.pods.length} steps in order, with its sentence and time.</p>
+        </Card>
+      )}
+      {busy && (
+        <Card className="flex items-center gap-3 py-8">
+          <span className="size-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <span className="text-sm text-muted-foreground">{progress ? `Reading logs: ${progress.done} of ${progress.total}, ${progress.matches} lines found` : "Starting the search…"}</span>
+        </Card>
+      )}
       {results && (
         <Card className="flex min-h-[60vh] min-w-0 flex-col gap-3 p-4" data-testid="project-result">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            {lines.length > 0 && <Badge variant={flow.level === "error" ? "default" : "outline"} className="text-sm" data-testid="project-status">{flow.status}</Badge>}
+            {lines.length > 0 && <Badge variant={flow.level === "error" ? "danger" : "success"} className="text-sm" data-testid="project-status">{flow.status}</Badge>}
             <div className="ml-auto flex rounded-md border p-0.5 text-xs" role="tablist">
               {lines.length > 0 && <button role="tab" aria-selected={tab === "steps"} onClick={() => setTab("steps")} className={cn("cursor-pointer rounded px-2 py-1", tab === "steps" && "bg-muted font-medium")}>Steps</button>}
               <button role="tab" aria-selected={tab === "all"} onClick={() => setTab("all")} data-testid="all-lines-tab" className={cn("cursor-pointer rounded px-2 py-1", (tab === "all" || !lines.length) && "bg-muted font-medium")}>All lines ({results.summary.matches})</button>
@@ -266,7 +278,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             {lines.map((l, i) => (
               <React.Fragment key={i}>
                 {i > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
-                <span className={cn("rounded-full border px-2 py-0.5", l.found ? "bg-muted font-medium" : "border-dashed text-muted-foreground", l.error && "border-primary bg-primary text-primary-foreground")}>{l.name}</span>
+                <span className={cn("rounded-full border px-2 py-0.5", l.found ? "border-primary/20 bg-primary/10 font-medium text-primary" : "border-dashed text-muted-foreground", l.error && "border-danger/30 bg-danger/10 text-danger")}>{l.name}</span>
               </React.Fragment>
             ))}
           </div>
@@ -275,7 +287,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             {lines.map((l, i) => (
               <li key={i} className="relative pl-8" data-testid="project-line">
                 {i < lines.length - 1 && <span className="absolute top-5 bottom-0 left-[0.6rem] w-px bg-border" />}
-                <span className={cn("absolute top-1.5 left-0 flex size-5 items-center justify-center rounded-full border text-[10px] font-semibold", l.found ? "bg-foreground text-background" : "border-dashed bg-background text-muted-foreground", l.error && "bg-primary")}>{i + 1}</span>
+                <span className={cn("absolute top-1.5 left-0 flex size-5 items-center justify-center rounded-full border text-[10px] font-semibold", l.found ? "border-primary bg-primary text-primary-foreground shadow-sm shadow-primary/30" : "border-dashed bg-background text-muted-foreground", l.error && "border-danger bg-danger shadow-danger/30")}>{i + 1}</span>
                 <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} aria-expanded={open === i}
                   className={cn("grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-md px-2 py-1.5 text-left", l.found && "cursor-pointer hover:bg-muted")}>
                   <span className="min-w-0">
@@ -284,7 +296,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
                   </span>
                   <span className="flex items-center gap-2 pt-1 font-mono text-xs whitespace-nowrap">
                     {clock(l.timestamp)}
-                    {l.error && <Badge>error</Badge>}
+                    {l.error && <Badge variant="danger">error</Badge>}
                     {l.found && <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === i && "rotate-90")} />}
                   </span>
                 </button>

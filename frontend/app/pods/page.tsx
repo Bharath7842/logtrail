@@ -25,7 +25,7 @@ function SortableRow({ row, serial, update, openLog }: { row: Row; serial: numbe
         {row.pods.map((p) => (
           <div key={p.id} className="mt-1 flex flex-wrap items-center gap-1.5 text-sm">
             <span className="font-mono text-xs break-all">{p.name}</span>
-            <Badge variant={p.status === "Running" ? "outline" : "default"}>{p.status}</Badge>
+            <Badge variant={p.status === "Running" ? "success" : "warning"}>{p.status}</Badge>
             {p.restarts > 0 && <Badge variant="muted">{p.restarts} restart{p.restarts > 1 ? "s" : ""}</Badge>}
             {p.containers.map((c) => <button key={c.name} onClick={() => openLog(p, c.name)} className="cursor-pointer text-xs underline underline-offset-4">{c.name} log</button>)}
           </div>
@@ -182,7 +182,7 @@ function PodsScreen() {
           <ul className="space-y-2 text-sm" data-testid="checks">
             {checks.map((c) => (
               <li key={c.name} className="flex flex-wrap items-center gap-2">
-                <Badge variant={c.ok ? "outline" : "default"}>{c.ok ? "OK" : "Failed"}</Badge>
+                <Badge variant={c.ok ? "success" : "danger"}>{c.ok ? "OK" : "Failed"}</Badge>
                 <span className="font-medium">{c.name}</span>
                 <span className="break-all text-muted-foreground">{c.message}</span>
               </li>

@@ -84,7 +84,7 @@ function CheckList({ list }: { list: Checks }) {
   return (
     <ul className="space-y-2 text-sm" data-testid="checks">
       {list.map((c) => (
-        <li key={c.name} className="flex flex-wrap items-center gap-2"><Badge variant={c.ok ? "outline" : "default"}>{c.ok ? "OK" : "Failed"}</Badge>{c.name}<span className="break-all text-muted-foreground">{c.message}</span></li>
+        <li key={c.name} className="flex flex-wrap items-center gap-2"><Badge variant={c.ok ? "success" : "danger"}>{c.ok ? "OK" : "Failed"}</Badge>{c.name}<span className="break-all text-muted-foreground">{c.message}</span></li>
       ))}
     </ul>
   );
@@ -226,7 +226,7 @@ function Screen() {
                 {clusters.map((c) => (
                   <tr key={c.id}>
                     <Td>{c.cluster_name}</Td><Td>{c.connection}</Td>
-                    <Td><Badge variant={c.connection_status === "connected" ? "default" : c.connection_status === "failed" ? "outline" : "muted"}>{c.connection_status === "discovered" ? "not tested" : c.connection_status}</Badge></Td>
+                    <Td><Badge variant={c.connection_status === "connected" ? "success" : c.connection_status === "failed" ? "danger" : "muted"}>{c.connection_status === "discovered" ? "not tested" : c.connection_status}</Badge></Td>
                     <Td className="text-right">
                       <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => act(c.id, async () => {
                         const r = await api("/cluster/test-connection", "POST", { cluster_id: c.id });
@@ -242,7 +242,7 @@ function Screen() {
               <ul className="mt-3 space-y-2 border-t pt-3 text-sm">
                 <li className="font-medium">Checks for {checks.id}</li>
                 {checks.list.map((c) => (
-                  <li key={c.name} className="flex flex-wrap items-center gap-2"><Badge variant={c.ok ? "outline" : "default"}>{c.ok ? "OK" : "Failed"}</Badge>{c.name}<span className="break-all text-muted-foreground">{c.message}</span></li>
+                  <li key={c.name} className="flex flex-wrap items-center gap-2"><Badge variant={c.ok ? "success" : "danger"}>{c.ok ? "OK" : "Failed"}</Badge>{c.name}<span className="break-all text-muted-foreground">{c.message}</span></li>
                 ))}
               </ul>
             )}

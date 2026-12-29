@@ -3,12 +3,12 @@ import { AlertTriangle, Check, CircleDashed, Copy, Download, OctagonX, TriangleA
 import * as React from "react";
 import { sourceName, type Line, type Results, type Source, type Status } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { Badge, Button, Card, CardTitle, CheckRow, Notice, Table, Tabs, TabsContent, TabsList, TabsTrigger, Td, Th } from "./ui";
+import { Badge, type BadgeVariant, Button, Card, CardTitle, CheckRow, Notice, Table, Tabs, TabsContent, TabsList, TabsTrigger, Td, Th } from "./ui";
 
-const STATUS: Record<Status, { label: string; variant: "default" | "outline" | "muted"; icon: React.ElementType; className?: string }> = {
-  ERROR: { label: "Error", variant: "default", icon: OctagonX },
-  WARNING: { label: "Warning", variant: "outline", icon: TriangleAlert, className: "border-2 border-primary" },
-  NO_ERROR_SEEN: { label: "No error seen", variant: "outline", icon: Check },
+const STATUS: Record<Status, { label: string; variant: BadgeVariant; icon: React.ElementType; className?: string }> = {
+  ERROR: { label: "Error", variant: "danger", icon: OctagonX },
+  WARNING: { label: "Warning", variant: "warning", icon: TriangleAlert },
+  NO_ERROR_SEEN: { label: "No error seen", variant: "success", icon: Check },
   NOT_SEEN: { label: "Not seen", variant: "muted", icon: CircleDashed },
   INCOMPLETE: { label: "Incomplete", variant: "muted", icon: AlertTriangle },
 };
@@ -26,7 +26,7 @@ function highlight(text: string, terms: string[]) {
   if (!terms.length) return text;
   const escaped = terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const parts = text.split(new RegExp(`(${escaped.join("|")})`, "gi"));
-  return parts.map((part, i) => (i % 2 ? <mark key={i} className="rounded-sm bg-primary px-0.5 text-primary-foreground">{part}</mark> : part));
+  return parts.map((part, i) => (i % 2 ? <mark key={i} className="rounded-sm bg-amber-200 px-0.5 text-foreground">{part}</mark> : part));
 }
 
 const time = (t: string | null) => (t ? new Date(t).toLocaleTimeString(undefined, { hour12: false }) + "." + String(new Date(t).getMilliseconds()).padStart(3, "0") : "");
@@ -80,7 +80,7 @@ function SourceDetail({ source, searched, onClose }: { source: Source; searched:
           <ul className="space-y-1">
             {errors.slice(0, 8).map((l) => (
               <li key={l.line_no} className="flex flex-wrap items-baseline gap-2">
-                <Badge variant={l.is_match ? "default" : "outline"}>{l.detections[0].classification} · {l.detections[0].severity}</Badge>
+                <Badge variant={l.is_match ? "danger" : "warning"}>{l.detections[0].classification} · {l.detections[0].severity}</Badge>
                 <span className="text-xs text-muted-foreground">line {l.line_no}, rule {l.detections.map((d) => d.rule).join(", ")}{l.is_match ? ", mentions your value" : ", nearby only"}</span>
               </li>
             ))}
@@ -95,7 +95,7 @@ function SourceDetail({ source, searched, onClose }: { source: Source; searched:
             {block.map((l) => {
               const error = l.detections.some((d) => d.severity !== "low");
               return (
-                <div key={l.line_no} data-match={l.is_match || undefined} className={cn("flex gap-3 border-l-4 border-transparent px-2", l.is_match && "bg-muted", error && "border-primary font-semibold")} title={l.detections.map((d) => d.classification).join(", ")}>
+                <div key={l.line_no} data-match={l.is_match || undefined} className={cn("flex gap-3 border-l-4 border-transparent px-2", l.is_match && "bg-muted", error && "border-danger bg-danger/5 font-semibold")} title={l.detections.map((d) => d.classification).join(", ")}>
                   <span className="w-10 shrink-0 text-right text-muted-foreground select-none">{l.line_no}</span>
                   <span className="w-24 shrink-0 text-muted-foreground">{time(l.timestamp)}</span>
                   <span className="whitespace-pre-wrap break-all">{highlight(raw ? l.original : l.display, raw ? l.matched : [...l.matched, ...searched])}</span>
@@ -177,7 +177,7 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
                 <li key={i} className="flex flex-wrap items-baseline gap-2 border-b pb-2 text-sm">
                   <span className="w-24 shrink-0 font-mono text-xs text-muted-foreground">{time(e.timestamp) || "no time"}</span>
                   <button className="cursor-pointer font-medium underline-offset-4 hover:underline" onClick={() => setOpen(e.source)}>{e.label}</button>
-                  {e.classification && <Badge variant={e.classification === "Warning" ? "outline" : "default"}>{e.classification}</Badge>}
+                  {e.classification && <Badge variant={e.classification === "Warning" ? "warning" : "danger"}>{e.classification}</Badge>}
                   <span className="w-full font-mono text-xs break-all">{e.message}</span>
                 </li>
               ))}

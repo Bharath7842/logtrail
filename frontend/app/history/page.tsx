@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import { Shell, useUser } from "@/components/shell";
-import { Button, Card, Input, Label, Notice, Table, Td, Th } from "@/components/ui";
+import { Badge, Button, Card, Input, Label, Notice, Table, Td, Th } from "@/components/ui";
 import { api } from "@/lib/api";
 
 function Screen() {
@@ -31,7 +31,7 @@ function Screen() {
     <>
       <Notice strong>{error}</Notice>
       <Notice>{message}</Notice>
-      <div className="flex flex-wrap items-end gap-2">
+      <Card className="flex flex-wrap items-end gap-3 p-4">
         {admin ? (
           <>
             <Label>Searches to keep for each user<Input type="number" min={1} max={1000} className="w-32" value={keep} onChange={(e) => setKeep(Number(e.target.value))} /></Label>
@@ -40,11 +40,11 @@ function Screen() {
         ) : (
           <span className="text-sm text-muted-foreground">Your latest {keep} searches are kept.</span>
         )}
-        <Button variant="ghost" className="ml-auto" disabled={!list.length}
+        <Button variant="ghost" className="ml-auto text-danger hover:bg-danger/5 hover:text-danger" disabled={!list.length}
           onClick={() => confirm(admin ? "Delete every user's search history?" : "Delete all your search history?") && run(async () => `${(await api("/search/history", "DELETE")).deleted} search(es) deleted.`)}>
           Clear history
         </Button>
-      </div>
+      </Card>
       <Card className="p-2">
         <Table>
           <thead><tr><Th>When</Th><Th>Searched for</Th>{admin && <Th>By</Th>}<Th>Logs with it</Th><Th>With errors</Th><Th>Matches</Th><Th /></tr></thead>
@@ -52,10 +52,10 @@ function Screen() {
             {list.map((h) => (
               <tr key={h.id}>
                 <Td className="whitespace-nowrap">{new Date(h.search_timestamp).toLocaleString()}</Td>
-                <Td className="font-mono text-xs break-all">{h.search_value}</Td>
+                <Td><span className="rounded-md bg-primary/10 px-1.5 py-0.5 font-mono text-xs break-all text-primary">{h.search_value}</span></Td>
                 {admin && <Td>{h.username}</Td>}
                 <Td>{h.result_summary.sources_with_matches} of {h.result_summary.sources}</Td>
-                <Td>{h.result_summary.errors}</Td>
+                <Td>{h.result_summary.errors ? <Badge variant="danger">{h.result_summary.errors}</Badge> : <Badge variant="success">0</Badge>}</Td>
                 <Td>{h.result_summary.matches}</Td>
                 <Td className="text-right whitespace-nowrap">
                   <Button size="sm" variant="outline" asChild><a href={`/trace/?result=${h.id}`}>Open</a></Button>{" "}
@@ -66,7 +66,7 @@ function Screen() {
             ))}
           </tbody>
         </Table>
-        {!list.length && <p className="p-3 text-sm text-muted-foreground">No searches yet.</p>}
+        {!list.length && <p className="p-6 text-center text-sm text-muted-foreground">No searches yet. Run one on <a className="text-primary hover:underline" href="/trace/">Trace</a>.</p>}
       </Card>
     </>
   );
