@@ -64,3 +64,48 @@ pub async fn load(db: &Db, id: Uuid, only: Option<Uuid>) -> anyhow::Result<Optio
         .await?;
     Ok(row.map(|r| serde_json::from_str(&r.0)).transpose()?)
 }
+
+/// How many searches history keeps for each user (newest first); older ones are deleted with their results.
+pub const DEFAULT_KEEP: i64 = 20;
+
+pub async fn keep(db: &Db) -> anyhow::Result<i64> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT value FROM settings WHERE name = 'history_keep'")
+        .fetch_optional(db)
+        .await?;
+    Ok(row.and_then(|(v,)| v.parse().ok()).unwrap_or(DEFAULT_KEEP))
+}
+
+pub async fn set_keep(db: &Db, n: i64) -> anyhow::Result<()> {
+    sqlx::query("INSERT INTO settings (name, value) VALUES ('history_keep', $1) ON CONFLICT (name) DO UPDATE SET value = excluded.value")
+        .bind(n.to_string())
+        .execute(db)
+        .await?;
+    trim(db).await
+}
+
+/// Deletes all but each user's newest searches.
+pub async fn trim(db: &Db) -> anyhow::Result<()> {
+    let n = keep(db).await?;
+    let users: Vec<(String,)> = sqlx::query_as("SELECT DISTINCT user_id FROM search_history").fetch_all(db).await?;
+    for (user,) in users {
+        sqlx::query(
+            "DELETE FROM search_history WHERE user_id = $1 AND id NOT IN \
+             (SELECT id FROM search_history WHERE user_id = $1 ORDER BY search_timestamp DESC LIMIT $2)",
+        )
+        .bind(user)
+        .bind(n)
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// `only` limits to one user's searches. Returns how many were deleted.
+pub async fn delete(db: &Db, id: Option<Uuid>, only: Option<Uuid>) -> anyhow::Result<u64> {
+    let r = sqlx::query("DELETE FROM search_history WHERE ($1 = '' OR id = $1) AND ($2 = '' OR user_id = $2)")
+        .bind(id.map(|u| u.to_string()).unwrap_or_default())
+        .bind(only.map(|u| u.to_string()).unwrap_or_default())
+        .execute(db)
+        .await?;
+    Ok(r.rows_affected())
+}

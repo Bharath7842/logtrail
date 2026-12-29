@@ -15,7 +15,7 @@ const MAIN = [
   { href: "/projects/", label: "Projects", icon: FolderKanban },
   { href: "/trace/", label: "Trace", icon: Route },
   { href: "/flows/", label: "Flows", icon: Workflow },
-  { href: "/connections/", label: "Clouds", icon: Cloud },
+  { href: "/connections/", label: "Clusters", icon: Cloud },
   { href: "/servers/", label: "Servers", icon: Server },
   { href: "/history/", label: "History", icon: History },
 ];
@@ -24,7 +24,7 @@ const MORE = [
   { href: "/pods/", label: "Pods", icon: Boxes },
   { href: "/rules/", label: "Rules", icon: Replace },
   { href: "/mock-test/", label: "Mock test", icon: FlaskConical },
-  { href: "/admin/", label: "Admin", icon: Shield, admin: true },
+  { href: "/admin/", label: "Users", icon: Shield, admin: true },
   { href: "/account/", label: "Account", icon: KeyRound },
 ];
 
@@ -57,7 +57,7 @@ export function Shell({ title, children }: { title: string; children: React.Reac
           </button>
           {showMore && MORE.filter((n) => !n.admin || user.role === "admin").map(link)}
           <div className="ml-auto flex items-center gap-2 md:mt-auto md:ml-0">
-            <span className="truncate px-2 text-xs text-muted-foreground">{user.username} · {user.role}</span>
+            <span className="truncate px-2 text-xs text-muted-foreground">{user.username} · {user.role === "admin" ? "admin" : "user"}</span>
             <Button variant="ghost" size="icon" aria-label="Sign out" onClick={() => api("/auth/logout", "POST").finally(() => (window.location.href = "/login/"))}>
               <LogOut />
             </Button>

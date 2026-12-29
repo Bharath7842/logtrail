@@ -338,8 +338,10 @@ pub async fn load_mock(State(state): State<AppState>, user: User) -> AppResult<J
     if !projects.iter().any(|p| p.name == "MNP porting") {
         let sample = crate::project::Project {
             id: Uuid::new_v4(),
+            owner_id: user.id,
             name: "MNP porting".into(),
             cluster_id: crate::storage::database::parse_id(&cluster_id),
+            namespace: "mnp".into(),
             pods: mock::MNP_PROJECT
                 .iter()
                 .map(|(workload, name, line_has, script)| crate::project::ProjectPod {

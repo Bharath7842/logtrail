@@ -79,6 +79,20 @@ impl FromRequestParts<AppState> for User {
         .bind(chrono::Utc::now().timestamp())
         .fetch_optional(&state.db)
         .await?;
-        row.map(User::from).ok_or(AppError::Unauthorized)
+        let mut user = row.map(User::from).ok_or(AppError::Unauthorized)?;
+        if !user.is_admin() {
+            // Everyone but an admin reaches only the clusters they added themselves.
+            let owned: Vec<(String,)> =
+                sqlx::query_as("SELECT c.id FROM clusters c JOIN cloud_connections cc ON cc.id = c.connection_id WHERE cc.owner_id = $1")
+                    .bind(user.id.to_string())
+                    .fetch_all(&state.db)
+                    .await?;
+            let owned: Vec<uuid::Uuid> = owned.iter().map(|(id,)| crate::storage::database::parse_id(id)).collect();
+            user.allowed_clusters = Some(match user.allowed_clusters.take() {
+                Some(list) => owned.into_iter().filter(|id| list.contains(id)).collect(),
+                None => owned,
+            });
+        }
+        Ok(user)
     }
 }

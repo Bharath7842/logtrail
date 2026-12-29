@@ -149,9 +149,13 @@ pub async fn execute(State(state): State<AppState>, user: User, Json(mut req): J
     // A project names the cluster and the pods; its saved order and scripts shape the answer.
     let project = match req.project_id {
         Some(id) => {
-            let p = crate::project::find(&state.db, id).await?.ok_or(AppError::NotFound)?;
+            let p = crate::project::find(&state.db, id)
+                .await?
+                .filter(|p| p.visible_to(&user))
+                .ok_or(AppError::NotFound)?;
             req.cluster_id = Some(p.cluster_id);
             req.workloads = p.workloads();
+            req.namespaces = if p.namespace.is_empty() { Vec::new() } else { vec![p.namespace.clone()] };
             req.servers.clear();
             Some(p)
         }
@@ -197,7 +201,10 @@ pub async fn execute(State(state): State<AppState>, user: User, Json(mut req): J
         let outcome = parallel_search::execute(state.clone(), user.clone(), req.clone(), id, plan, flows, project, tx.clone()).await;
         let error = match outcome {
             Ok(results) => {
-                let saved = history::save(&state.db, user.id, &req, &results).await;
+                let saved = match history::save(&state.db, user.id, &req, &results).await {
+                    Ok(()) => history::trim(&state.db).await,
+                    Err(e) => Err(e),
+                };
                 if let Some(job) = state.jobs.lock().expect("lock").get_mut(&id) {
                     job.results = Some(Arc::new(results));
                 }
@@ -266,6 +273,41 @@ async fn load(state: &AppState, user: &User, id: Uuid) -> AppResult<Arc<SearchRe
 
 pub async fn history(State(state): State<AppState>, user: User) -> AppResult<Json<Vec<history::HistoryEntry>>> {
     Ok(Json(history::list(&state.db, own(&user)).await?))
+}
+
+pub async fn delete_history(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
+    let n = history::delete(&state.db, Some(id), own(&user)).await?;
+    if n == 0 {
+        return Err(AppError::NotFound);
+    }
+    audit(&state.db, &user.username, "delete search", &id.to_string()).await;
+    Ok(Json(json!({"deleted": n})))
+}
+
+/// Admins clear every search; others clear their own.
+pub async fn clear_history(State(state): State<AppState>, user: User) -> AppResult<Json<Value>> {
+    let n = history::delete(&state.db, None, own(&user)).await?;
+    audit(&state.db, &user.username, "clear history", &n.to_string()).await;
+    Ok(Json(json!({"deleted": n})))
+}
+
+pub async fn settings(State(state): State<AppState>, _user: User) -> AppResult<Json<Value>> {
+    Ok(Json(json!({ "history_keep": history::keep(&state.db).await? })))
+}
+
+#[derive(Deserialize)]
+pub struct Settings {
+    history_keep: i64,
+}
+
+pub async fn save_settings(State(state): State<AppState>, user: User, Json(s): Json<Settings>) -> AppResult<Json<Value>> {
+    user.require_admin()?;
+    if !(1..=1000).contains(&s.history_keep) {
+        return Err(AppError::BadRequest("Keep between 1 and 1000 searches".into()));
+    }
+    history::set_keep(&state.db, s.history_keep).await?;
+    audit(&state.db, &user.username, "history to keep", &s.history_keep.to_string()).await;
+    Ok(Json(json!({ "history_keep": s.history_keep })))
 }
 
 pub async fn results(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Arc<SearchResults>>> {

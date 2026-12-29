@@ -1,13 +1,21 @@
 "use client";
 import * as React from "react";
-import { Shell } from "@/components/shell";
+import { Shell, useUser } from "@/components/shell";
 import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select, Table, Td, Textarea, Th } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Cluster } from "@/lib/types";
 
-type Field = { key: string; label: string; secret?: boolean; area?: boolean; placeholder?: string; when?: string[] };
+type Field = { key: string; label: string; secret?: boolean; area?: boolean; placeholder?: string; help?: string; when?: string[] };
 
 const PROVIDERS: Record<string, { name: string; region?: string; method?: [string, string][]; fields: Field[]; note: string }> = {
+  k8s: {
+    name: "Kubernetes cluster (endpoint, certificate and token)", note: "Works for EKS, AKS, GKE, OKE and local clusters.",
+    fields: [
+      { key: "endpoint", label: "API server endpoint", placeholder: "https://…", help: "The cluster's API server address. In the cloud console it is on the cluster's overview page (EKS: API server endpoint, OKE: Kubernetes API endpoint)." },
+      { key: "ca_certificate", label: "CA certificate", area: true, help: "The cluster's certificate authority data, as base64 or as the -----BEGIN CERTIFICATE----- text. It is the certificate-authority-data line of a kubeconfig." },
+      { key: "token", label: "Service-account token", secret: true, help: "A read-only token. The commands under \"How to get these three values\" make one." },
+    ],
+  },
   aws: {
     name: "AWS (EKS)", region: "Region, such as ap-south-1", note: "Leave the keys empty to use the machine's own role or profile.",
     fields: [
@@ -48,8 +56,45 @@ const PROVIDERS: Record<string, { name: string; region?: string; method?: [strin
   },
 };
 
+/** One-time commands that make a read-only account and print the three values. */
+const SNIPPET = `kubectl create serviceaccount logtrail -n kube-system
+kubectl create clusterrole logtrail-read --verb=get,list,watch --resource=pods,pods/log,namespaces,nodes
+kubectl create clusterrolebinding logtrail-read --clusterrole=logtrail-read --serviceaccount=kube-system:logtrail
+kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: logtrail-token
+  namespace: kube-system
+  annotations:
+    kubernetes.io/service-account.name: logtrail
+type: kubernetes.io/service-account-token
+YAML
+
+# API server endpoint
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.server}'; echo
+# CA certificate
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}'; echo
+# Service-account token
+kubectl -n kube-system get secret logtrail-token -o jsonpath='{.data.token}' | base64 -d; echo`;
+
+type Checks = { name: string; ok: boolean; message: string }[];
+
+function CheckList({ list }: { list: Checks }) {
+  return (
+    <ul className="space-y-2 text-sm" data-testid="checks">
+      {list.map((c) => (
+        <li key={c.name} className="flex flex-wrap items-center gap-2"><Badge variant={c.ok ? "outline" : "default"}>{c.ok ? "OK" : "Failed"}</Badge>{c.name}<span className="break-all text-muted-foreground">{c.message}</span></li>
+      ))}
+    </ul>
+  );
+}
+
 function Screen() {
-  const [provider, setProvider] = React.useState("aws");
+  const admin = useUser().role === "admin";
+  const [provider, setProvider] = React.useState("k8s");
+  const [advanced, setAdvanced] = React.useState(false);
+  const [tried, setTried] = React.useState<{ connected: boolean; checks: Checks } | null>(null);
   const [method, setMethod] = React.useState("");
   const [connections, setConnections] = React.useState<any[]>([]);
   const [clusters, setClusters] = React.useState<Cluster[]>([]);
@@ -84,6 +129,19 @@ function Screen() {
     const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
     const { name, region = "", ...fields } = data;
     if (p.method) fields.method = chosen!;
+    setTried(null);
+    if (provider === "k8s") {
+      // Checked first; saved only when every check passes.
+      act("connect", async () => {
+        const t = await api<{ connected: boolean; checks: Checks }>("/cloud/try", "POST", { name, provider, region, fields });
+        setTried(t);
+        if (!t.connected) return "Not saved. Fix the failed check below and press Connect again.";
+        await api("/cloud/connect", "POST", { name, provider, region, fields });
+        form.reset();
+        return `Connected and saved as "${name}". You can now pick it in Projects and press Get pods.`;
+      });
+      return;
+    }
     act("connect", async () => {
       const r = await api("/cloud/connect", "POST", { name, provider, region, fields });
       form.reset();
@@ -97,13 +155,17 @@ function Screen() {
       <Notice>{message}</Notice>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,26rem)_1fr]">
         <Card>
-          <CardTitle>Add a cloud</CardTitle>
+          <CardTitle>Add a cluster</CardTitle>
           <form onSubmit={connect} className="flex flex-col gap-3" key={provider}>
-            <Label>Provider
-              <Select value={provider} onChange={(e) => { setProvider(e.target.value); setMethod(""); }}>
-                {Object.entries(PROVIDERS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
-              </Select>
-            </Label>
+            {advanced ? (
+              <Label>Connect with
+                <Select value={provider} onChange={(e) => { setProvider(e.target.value); setMethod(""); setTried(null); }}>
+                  {Object.entries(PROVIDERS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
+                </Select>
+              </Label>
+            ) : (
+              <p className="text-sm">Three values connect any cluster: EKS, AKS, GKE, OKE or a local one. Connect checks the cluster before saving it.</p>
+            )}
             <Label>Name<Input name="name" required placeholder="Production" /></Label>
             {p.region && <Label>{p.region}<Input name="region" required={provider === "aws" || provider === "oci"} /></Label>}
             {p.method && (
@@ -115,11 +177,26 @@ function Screen() {
             )}
             {p.fields.filter((f) => !f.when || f.when.includes(chosen!)).map((f) => (
               <Label key={f.key}>{f.label}
-                {f.area ? <Textarea name={f.key} className="font-mono text-xs" spellCheck={false} /> : <Input name={f.key} type={f.secret ? "password" : "text"} autoComplete="off" />}
+                {f.area ? <Textarea name={f.key} className="font-mono text-xs" spellCheck={false} placeholder={f.placeholder} required={provider === "k8s"} /> : <Input name={f.key} type={f.secret ? "password" : "text"} autoComplete="off" placeholder={f.placeholder} required={provider === "k8s"} />}
+                {f.help && <span className="text-xs font-normal text-muted-foreground">{f.help}</span>}
               </Label>
             ))}
             <p className="text-xs text-muted-foreground">{p.note} Secrets are stored encrypted.</p>
-            <Button type="submit" disabled={busy === "connect"}>{busy === "connect" ? "Signing in…" : "Connect"}</Button>
+            {provider === "k8s" && (
+              <details className="rounded-md border p-2 text-xs">
+                <summary className="cursor-pointer font-medium">How to get these three values</summary>
+                <p className="mt-2">Run this once with kubectl, signed in to the cluster as an admin. It makes a read-only account
+                  (get, list, watch on pods, pods/log, namespaces, nodes) with a long-lived token, then prints the endpoint, the CA certificate and the token.</p>
+                <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[11px] leading-4">{SNIPPET}</pre>
+                <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigator.clipboard?.writeText(SNIPPET)}>Copy commands</Button>
+              </details>
+            )}
+            <Button type="submit" disabled={busy === "connect"}>{busy === "connect" ? (provider === "k8s" ? "Checking…" : "Signing in…") : "Connect"}</Button>
+            {tried && <CheckList list={tried.checks} />}
+            {admin && <button type="button" className="cursor-pointer self-start text-xs text-muted-foreground underline underline-offset-4"
+              onClick={() => { const next = !advanced; setAdvanced(next); if (!next) setProvider("k8s"); setMethod(""); setTried(null); }}>
+              {advanced ? "Back to the simple form" : "Advanced: kubeconfig or cloud sign-in (AWS, Azure, Google, Oracle)"}
+            </button>}
           </form>
         </Card>
         <div className="flex min-w-0 flex-col gap-5">
@@ -139,7 +216,7 @@ function Screen() {
                 ))}
               </tbody>
             </Table>
-            {!connections.length && <p className="mt-2 text-sm text-muted-foreground">No cloud connected yet.</p>}
+            {!connections.length && <p className="mt-2 text-sm text-muted-foreground">No cluster connected yet.</p>}
           </Card>
           <Card>
             <CardTitle>Clusters</CardTitle>
@@ -177,5 +254,5 @@ function Screen() {
 }
 
 export default function Page() {
-  return <Shell title="Clouds"><Screen /></Shell>;
+  return <Shell title="Clusters"><Screen /></Shell>;
 }

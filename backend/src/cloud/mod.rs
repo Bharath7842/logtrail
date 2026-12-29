@@ -64,7 +64,28 @@ pub const SECRET_KEYS: &[&str] = &[
     "service_account_json",
     "private_key",
     "kubeconfig",
+    "token",
 ];
+
+/// A cluster given as its API server address, CA certificate and a service-account token.
+/// The certificate may be the base64 that a kubeconfig holds, or the PEM text itself.
+fn direct_config(conn: &Connection) -> anyhow::Result<kube::Config> {
+    let endpoint = conn.opt("endpoint").context("Enter the API server endpoint")?;
+    let ca = conn.opt("ca_certificate").context("Enter the CA certificate")?;
+    let token = conn.opt("token").context("Enter the service-account token")?;
+    let ca = if ca.starts_with("-----BEGIN") {
+        STANDARD.encode(ca)
+    } else {
+        ca.split_whitespace().collect()
+    };
+    token_config(endpoint, &ca, token.to_string())
+}
+
+/// The host part of an endpoint, as the cluster's name.
+fn host_of(endpoint: &str) -> String {
+    let rest = endpoint.split_once("://").map_or(endpoint, |(_, r)| r);
+    rest.split(['/', ':']).next().unwrap_or(rest).to_string()
+}
 
 pub fn http() -> anyhow::Result<reqwest::Client> {
     Ok(reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)).build()?)
@@ -153,6 +174,11 @@ impl Cloud {
                 let k = kubeconfig_of(conn).await?;
                 Ok(format!("kubeconfig with {} context(s)", k.contexts.len()))
             }
+            "k8s" => {
+                // The fields are checked here; reaching the cluster is what Test connection checks.
+                direct_config(conn)?;
+                Ok(format!("API server {}", host_of(conn.req("endpoint")?)))
+            }
             "mock" => Ok("built-in mock data".into()),
             other => bail!("unknown provider {other}"),
         }
@@ -164,6 +190,14 @@ impl Cloud {
             "azure" => azure::list_clusters(conn).await,
             "gcp" => gcp::list_clusters(conn).await,
             "oci" => oci::list_clusters(conn).await,
+            "k8s" => Ok(vec![DiscoveredCluster {
+                name: conn
+                    .opt("cluster_name")
+                    .map_or_else(|| conn.req("endpoint").map(host_of), |n| Ok(n.to_string()))?,
+                endpoint: conn.req("endpoint")?.to_string(),
+                status: "ACTIVE".into(),
+                details: serde_json::json!({}),
+            }]),
             "kubeconfig" if in_cluster(conn) => Ok(vec![DiscoveredCluster {
                 name: "this-cluster".into(),
                 endpoint: String::new(),
@@ -226,9 +260,29 @@ impl Cloud {
                 }
                 config
             }
+            "k8s" => direct_config(conn)?,
             "mock" => kube::Config::new(self.mock_url.parse()?),
             other => bail!("unknown provider {other}"),
         };
+        if conn.provider == "k8s" {
+            config = self.local(config)?;
+        }
+        self.finish(config)
+    }
+
+    /// Inside Docker, an address on this machine must use the host's name instead.
+    fn local(&self, mut config: kube::Config) -> anyhow::Result<kube::Config> {
+        if let Some(alias) = &self.localhost_alias {
+            let url = config.cluster_url.to_string();
+            let moved = url
+                .replacen("//127.0.0.1", &format!("//{alias}"), 1)
+                .replacen("//localhost", &format!("//{alias}"), 1);
+            config.cluster_url = moved.parse()?;
+        }
+        Ok(config)
+    }
+
+    fn finish(&self, mut config: kube::Config) -> anyhow::Result<kube::Client> {
         config.connect_timeout = Some(std::time::Duration::from_secs(15));
         // Watches and followed logs stay quiet for long periods.
         config.read_timeout = Some(std::time::Duration::from_secs(295));

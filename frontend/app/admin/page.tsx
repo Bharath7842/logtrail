@@ -27,14 +27,13 @@ function Screen() {
     const form = e.currentTarget;
     const d = Object.fromEntries(new FormData(form)) as Record<string, string>;
     const viewer = role === "viewer";
-    const names = (d.namespaces ?? "").split(",").map((n) => n.trim()).filter(Boolean);
     setError("");
     try {
       await api("/users", "POST", {
         username: d.username, password: d.password, role,
-        allowed_clusters: viewer ? allowedClusters : null,
+        allowed_clusters: null,
         allowed_servers: viewer ? allowedServers : null,
-        allowed_namespaces: viewer && !names.includes("*") ? names : null,
+        allowed_namespaces: null,
       });
       form.reset(); setAllowedClusters([]); setAllowedServers([]);
       reload();
@@ -57,17 +56,14 @@ function Screen() {
             <Label>Password (10 or more characters)<Input name="password" type="password" required minLength={10} autoComplete="new-password" /></Label>
             <Label>Role
               <Select value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="viewer">Viewer: search only what you allow</option>
-                <option value="admin">Admin: everything</option>
+                <option value="viewer">User: their own clusters, projects and history</option>
+                <option value="admin">Admin: sees everything and adds users</option>
               </Select>
             </Label>
             {role === "viewer" && (
               <>
-                <span className="text-sm font-medium">Clusters</span>
-                {clusters.map((c) => <CheckRow key={c.id} label={c.cluster_name} checked={allowedClusters.includes(c.id)} onChange={(on) => setAllowedClusters(toggle(allowedClusters, c.id, on))} />)}
-                <span className="text-sm font-medium">Servers</span>
+                <span className="text-sm font-medium">Servers they may search</span>
                 {servers.map((s) => <CheckRow key={s.id} label={s.name} checked={allowedServers.includes(s.id)} onChange={(on) => setAllowedServers(toggle(allowedServers, s.id, on))} />)}
-                <Label>Namespaces (comma separated, * for all)<Input name="namespaces" placeholder="shop, payments" /></Label>
               </>
             )}
             <Button type="submit">Add user</Button>
@@ -76,12 +72,11 @@ function Screen() {
         <Card>
           <CardTitle>Users</CardTitle>
           <Table>
-            <thead><tr><Th>Name</Th><Th>Role</Th><Th>Namespaces</Th><Th /></tr></thead>
+            <thead><tr><Th>Name</Th><Th>Role</Th><Th /></tr></thead>
             <tbody>
               {users.map((u) => (
                 <tr key={u.id}>
-                  <Td>{u.username}</Td><Td>{u.role}</Td>
-                  <Td>{u.role === "admin" || !u.allowed_namespaces ? "All" : u.allowed_namespaces.join(", ") || "None"}</Td>
+                  <Td>{u.username}</Td><Td>{u.role === "admin" ? "Admin" : "User"}</Td>
                   <Td className="text-right">{u.id !== me.id && <Button size="sm" variant="ghost" onClick={async () => { if (confirm(`Delete ${u.username}?`)) { await api(`/users/${u.id}`, "DELETE"); reload(); } }}>Delete</Button>}</Td>
                 </tr>
               ))}
@@ -101,5 +96,5 @@ function Screen() {
 }
 
 export default function Page() {
-  return <Shell title="Admin"><Screen /></Shell>;
+  return <Shell title="Users"><Screen /></Shell>;
 }

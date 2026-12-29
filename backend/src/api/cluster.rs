@@ -50,23 +50,60 @@ async fn save_clusters(state: &AppState, connection_id: Uuid, conn: &Connection)
     Ok(found.len())
 }
 
-/// Signs in to the cloud, saves the connection and lists its clusters.
-pub async fn connect(State(state): State<AppState>, user: User, Json(body): Json<Connect>) -> AppResult<Json<Value>> {
-    user.require_admin()?;
-    if body.name.trim().is_empty() || !["aws", "oci", "azure", "gcp", "kubeconfig", "mock"].contains(&body.provider.as_str()) {
-        return Err(AppError::BadRequest("Give the connection a name and pick a provider".into()));
-    }
-    let (secrets, auth): (Map<String, Value>, Map<String, Value>) = body
+fn connection_of(body: &Connect) -> Connection {
+    let (secrets, mut auth): (Map<String, Value>, Map<String, Value>) = body
         .fields
+        .clone()
         .into_iter()
         .filter(|(_, v)| v.as_str().is_none_or(|s| !s.trim().is_empty()))
         .partition(|(k, _)| SECRET_KEYS.contains(&k.as_str()));
-    let conn = Connection {
+    if body.provider == "k8s" {
+        // One cluster per connection: it goes by the name typed in the form.
+        auth.insert("cluster_name".into(), Value::String(body.name.trim().to_string()));
+    }
+    Connection {
         provider: body.provider.clone(),
         region: body.region.trim().to_string(),
         auth,
         secrets,
-    };
+    }
+}
+
+/// Tries a cluster given by endpoint, CA certificate and token without saving it, so the form can say
+/// at once whether it is reachable, signed in and allowed to read pod logs.
+pub async fn try_cluster(State(state): State<AppState>, user: User, Json(body): Json<Connect>) -> AppResult<Json<Value>> {
+    if body.provider != "k8s" {
+        return Err(AppError::BadRequest(
+            "Only a cluster given by endpoint and token can be tried before saving".into(),
+        ));
+    }
+    let conn = connection_of(&body);
+    let mut checks = vec![connection::Check::new(
+        "Endpoint, certificate and token entered",
+        state.cloud.authenticate(&conn).await.map_err(|e| format!("{e:#}")),
+    )];
+    if checks[0].ok {
+        let cluster = state.cloud.list_clusters(&conn).await?.remove(0);
+        match state.cloud.client(&conn, &cluster).await {
+            Ok(client) => checks.extend(connection::test(&client, &[]).await),
+            Err(e) => checks.push(connection::Check::new("Kubernetes client", Err(format!("{e:#}")))),
+        }
+    }
+    let connected = checks.iter().all(|c| c.ok);
+    audit(&state.db, &user.username, "try cluster", &format!("{} connected={connected}", body.name)).await;
+    Ok(Json(json!({ "connected": connected, "checks": checks })))
+}
+
+/// Signs in to the cloud, saves the connection and lists its clusters.
+pub async fn connect(State(state): State<AppState>, user: User, Json(body): Json<Connect>) -> AppResult<Json<Value>> {
+    // The other ways can use this machine's own role, files or service account, so they are for admins.
+    if body.provider != "k8s" {
+        user.require_admin()?;
+    }
+    if body.name.trim().is_empty() || !["k8s", "aws", "oci", "azure", "gcp", "kubeconfig", "mock"].contains(&body.provider.as_str()) {
+        return Err(AppError::BadRequest("Give the connection a name and pick a provider".into()));
+    }
+    let conn = connection_of(&body);
     let identity = state.cloud.authenticate(&conn).await.map_err(|e| AppError::BadRequest(format!("{e:#}")))?;
     let sealed = if conn.secrets.is_empty() {
         String::new()
@@ -74,7 +111,7 @@ pub async fn connect(State(state): State<AppState>, user: User, Json(body): Json
         STANDARD.encode(state.vault.seal(&serde_json::to_vec(&conn.secrets).map_err(anyhow::Error::from)?)?)
     };
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO cloud_connections (id, name, provider, account_identifier, region, authentication_reference, secret_encrypted, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
+    sqlx::query("INSERT INTO cloud_connections (id, name, provider, account_identifier, region, authentication_reference, secret_encrypted, created_at, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
         .bind(id.to_string())
         .bind(body.name.trim().to_string())
         .bind(conn.provider.clone())
@@ -83,6 +120,7 @@ pub async fn connect(State(state): State<AppState>, user: User, Json(body): Json
         .bind(Value::Object(conn.auth.clone()).to_string())
         .bind(sealed)
         .bind(now_text())
+        .bind(user.id.to_string())
         .execute(&state.db)
         .await?;
     audit(&state.db, &user.username, "connect cloud", &format!("{} {}", conn.provider, identity)).await;
@@ -94,10 +132,22 @@ pub async fn connect(State(state): State<AppState>, user: User, Json(body): Json
     Ok(Json(json!({ "id": id, "identity": identity, "clusters": clusters, "warning": warning })))
 }
 
+/// An admin may change any connection; anyone else only their own.
+async fn may_change(state: &AppState, user: &User, id: Uuid) -> AppResult<()> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT owner_id FROM cloud_connections WHERE id = $1")
+        .bind(id.to_string())
+        .fetch_optional(&state.db)
+        .await?;
+    match row {
+        Some((owner,)) if user.is_admin() || owner == user.id.to_string() => Ok(()),
+        _ => Err(AppError::NotFound),
+    }
+}
+
 pub async fn connections(State(state): State<AppState>, user: User) -> AppResult<Json<Vec<Value>>> {
-    user.require_admin()?;
     let rows: Vec<(String, String, String, String, String)> =
-        sqlx::query_as("SELECT id, name, provider, account_identifier, region FROM cloud_connections ORDER BY created_at")
+        sqlx::query_as("SELECT id, name, provider, account_identifier, region FROM cloud_connections WHERE $1 = '' OR owner_id = $1 ORDER BY created_at")
+            .bind(if user.is_admin() { String::new() } else { user.id.to_string() })
             .fetch_all(&state.db)
             .await?;
     Ok(Json(
@@ -108,13 +158,13 @@ pub async fn connections(State(state): State<AppState>, user: User) -> AppResult
 }
 
 pub async fn discover(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    user.require_admin()?;
+    may_change(&state, &user, id).await?;
     let conn = state.connection(&id.to_string()).await?.ok_or(AppError::NotFound)?;
     Ok(Json(json!({ "clusters": save_clusters(&state, id, &conn).await? })))
 }
 
 pub async fn delete_connection(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    user.require_admin()?;
+    may_change(&state, &user, id).await?;
     sqlx::query("DELETE FROM search_rules WHERE cluster_id IN (SELECT id FROM clusters WHERE connection_id = $1)")
         .bind(id.to_string())
         .execute(&state.db)

@@ -26,8 +26,14 @@ pub struct ProjectPod {
 pub struct Project {
     #[serde(default)]
     pub id: Uuid,
+    /// The user who made it; set by the server.
+    #[serde(default)]
+    pub owner_id: Uuid,
     pub name: String,
     pub cluster_id: Uuid,
+    /// The namespace whose pods are searched; empty means every namespace the user may see.
+    #[serde(default)]
+    pub namespace: String,
     /// In the order they are shown.
     pub pods: Vec<ProjectPod>,
 }
@@ -70,6 +76,10 @@ impl Project {
             "A script can be up to 1000 characters"
         );
         Ok(())
+    }
+
+    pub fn visible_to(&self, user: &crate::state::User) -> bool {
+        user.is_admin() || self.owner_id == user.id
     }
 
     /// Each pod once, in the order it first appears.
@@ -163,15 +173,18 @@ fn has(line: &str, text: &str) -> bool {
 }
 
 pub async fn all(db: &Db) -> anyhow::Result<Vec<Project>> {
-    let rows: Vec<(String, String, String, String)> = sqlx::query_as("SELECT id, name, cluster_id, pods FROM projects ORDER BY name")
-        .fetch_all(db)
-        .await?;
+    let rows: Vec<(String, String, String, String, String, String)> =
+        sqlx::query_as("SELECT id, owner_id, name, cluster_id, namespace, pods FROM projects ORDER BY name")
+            .fetch_all(db)
+            .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, cluster, pods)| Project {
+        .map(|(id, owner, name, cluster, namespace, pods)| Project {
             id: parse_id(&id),
+            owner_id: parse_id(&owner),
             name,
             cluster_id: parse_id(&cluster),
+            namespace,
             pods: serde_json::from_str(&pods).unwrap_or_default(),
         })
         .collect())
@@ -183,14 +196,17 @@ pub async fn find(db: &Db, id: Uuid) -> anyhow::Result<Option<Project>> {
 
 pub async fn save(db: &Db, p: &Project) -> anyhow::Result<()> {
     sqlx::query(
-        "INSERT INTO projects (id, name, cluster_id, pods, updated_at) VALUES ($1,$2,$3,$4,$5) \
-         ON CONFLICT (id) DO UPDATE SET name = excluded.name, cluster_id = excluded.cluster_id, pods = excluded.pods, updated_at = excluded.updated_at",
+        "INSERT INTO projects (id, name, cluster_id, namespace, pods, updated_at, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7) \
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, cluster_id = excluded.cluster_id, namespace = excluded.namespace, \
+         pods = excluded.pods, updated_at = excluded.updated_at, owner_id = excluded.owner_id",
     )
     .bind(p.id.to_string())
     .bind(p.name.trim().to_string())
     .bind(p.cluster_id.to_string())
+    .bind(p.namespace.trim().to_string())
     .bind(serde_json::to_string(&p.pods)?)
     .bind(now_text())
+    .bind(p.owner_id.to_string())
     .execute(db)
     .await?;
     Ok(())

@@ -3,6 +3,7 @@ import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, us
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronRight, CopyPlus, GripVertical, Pencil, Plus, RefreshCw, Search, X } from "lucide-react";
+import Link from "next/link";
 import * as React from "react";
 import { Shell } from "@/components/shell";
 import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select } from "@/components/ui";
@@ -41,10 +42,17 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
   const [draft, setDraft] = React.useState<Omit<Project, "pods"> & { pods: Step[] }>({ ...project, pods: project.pods.map(keyed) });
   const [message, setMessage] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [namespaces, setNamespaces] = React.useState<string[]>([]);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   React.useEffect(() => { setDraft({ ...project, pods: project.pods.map(keyed) }); setMessage(""); }, [project]);
 
   const setPods = (pods: Step[]) => setDraft((d) => ({ ...d, pods }));
+
+  React.useEffect(() => {
+    setNamespaces([]);
+    if (!draft.cluster_id) return;
+    api<string[]>(`/cluster/namespaces?cluster_id=${draft.cluster_id}`).then(setNamespaces).catch(() => {});
+  }, [draft.cluster_id]);
 
   /** Adds every pod of the cluster that is not in the list yet, at the end. */
   async function getPods() {
@@ -53,7 +61,8 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
     try {
       const data = await api<{ pods: Pod[] }>(`/cluster/pods?cluster_id=${draft.cluster_id}`);
       const have = new Set(draft.pods.map((p) => p.workload));
-      const added = [...new Set(data.pods.map((p) => p.workload))].filter((w) => !have.has(w)).sort();
+      const inside = data.pods.filter((p) => !draft.namespace || p.namespace === draft.namespace);
+      const added = [...new Set(inside.map((p) => p.workload))].filter((w) => !have.has(w)).sort();
       setPods([...draft.pods, ...added.map((workload) => keyed({ workload, name: "", script: "", line_has: "" }))]);
       setMessage(added.length ? `${added.length} pod(s) added. Remove the ones you don't need.` : "No new pods.");
     } catch (e: any) {
@@ -90,19 +99,28 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
         <CardTitle className="mb-0 flex-1">{project.id ? `Setup: ${project.name}` : "New project"}</CardTitle>
         <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X /></Button>
       </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <Label>Name<Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="My project" /></Label>
+      {!clusters.length && <Notice strong>Add a cluster first, on the <Link className="underline" href="/connections/">Clusters</Link> page.</Notice>}
+      <div className="text-sm font-semibold">1. Cluster and namespace</div>
+      <div className="mt-2 flex flex-wrap items-end gap-2">
+        <Label>Project name<Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="My project" /></Label>
         <Label>Cluster
-          <Select value={draft.cluster_id} onChange={(e) => setDraft({ ...draft, cluster_id: e.target.value, pods: [] })}>
+          <Select value={draft.cluster_id} onChange={(e) => setDraft({ ...draft, cluster_id: e.target.value, namespace: "", pods: [] })}>
             {!clusters.length && <option value="">No clusters yet</option>}
-            {clusters.map((c) => <option key={c.id} value={c.id}>{c.provider.toUpperCase()} · {c.cluster_name}</option>)}
+            {clusters.map((c) => <option key={c.id} value={c.id}>{c.cluster_name}</option>)}
+          </Select>
+        </Label>
+        <Label>Namespace
+          <Select value={draft.namespace ?? ""} onChange={(e) => setDraft({ ...draft, namespace: e.target.value, pods: [] })}>
+            <option value="">All namespaces</option>
+            {namespaces.map((n) => <option key={n} value={n}>{n}</option>)}
           </Select>
         </Label>
         <Button variant="outline" onClick={getPods} disabled={!draft.cluster_id || busy}><RefreshCw /> {busy ? "Getting pods…" : "Get pods"}</Button>
       </div>
-      <p className="mt-3 text-xs text-muted-foreground">
-        Each row is a step, in order. <b>Line has</b> picks the log line for the step (like <b>received</b>); leave it empty for any line with the ID.
-        The script is the sentence shown when the step is found; <b>@id</b> (or <b>@search</b>) becomes what you searched. Use the copy button to give a pod another step. Drag to change the order.
+      <div className="mt-5 text-sm font-semibold">2. Pods and steps</div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Remove the pods you don't need and drag the rest into order. <b>Line has</b> picks the log line for a step (like <b>received</b>); leave it empty for any line with the ID.
+        The script is the sentence shown when the step is found; <b>@id</b> (or <b>@search</b>) becomes what you searched. The copy button gives a pod another step.
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
         <SortableContext items={draft.pods.map((p) => p.key)} strategy={verticalListSortingStrategy}>
@@ -222,7 +240,7 @@ function Screen() {
     return () => window.removeEventListener("keydown", esc);
   }, [editing]);
 
-  const fresh = React.useMemo<Project>(() => ({ name: "", cluster_id: clusters[0]?.id ?? "", pods: [] }), [clusters]);
+  const fresh = React.useMemo<Project>(() => ({ name: "", cluster_id: clusters[0]?.id ?? "", namespace: "", pods: [] }), [clusters]);
   const project = projects?.find((p) => p.id === chosen);
 
   return (
@@ -237,7 +255,17 @@ function Screen() {
         <Button variant="outline" onClick={() => setEditing("new")}><Plus /> New project</Button>
       </div>
       <Notice strong>{error}</Notice>
-      {projects && !projects.length && <Notice>No projects yet. Press New project, pick the cluster and press Get pods.</Notice>}
+      {projects && !projects.length && (
+        <Card>
+          <CardTitle>Start here</CardTitle>
+          <ol className="list-decimal space-y-1 pl-5 text-sm">
+            <li>Add your cluster on the <Link className="underline" href="/connections/">Clusters</Link> page (endpoint, CA certificate and token).</li>
+            <li>Press <b>New project</b>, pick the cluster and namespace, and press <b>Get pods</b>.</li>
+            <li>Keep the pods you need, put them in order and write a script for each step.</li>
+            <li>Save, then search for any ID.</li>
+          </ol>
+        </Card>
+      )}
       {project && <SearchBox project={project} />}
       {editing && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 md:p-10" onMouseDown={(e) => e.target === e.currentTarget && setEditing(null)}>

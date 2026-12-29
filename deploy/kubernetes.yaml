@@ -4,7 +4,7 @@
 #     --from-literal=APP_SECRET_KEY="$(openssl rand -hex 32)" \
 #     --from-literal=APP_ADMIN_PASSWORD='choose-a-long-password'
 # For Postgres, add --from-literal=DATABASE_URL='postgres://user:password@host:5432/logtrail'
-# To search this cluster: Clouds -> Add -> Kubeconfig, and leave every field empty.
+# To search this cluster: Clusters -> Advanced -> Kubeconfig, and leave every field empty.
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: logtrail, namespace: logtrail }

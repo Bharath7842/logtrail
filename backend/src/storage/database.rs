@@ -26,6 +26,15 @@ pub async fn connect(url: &str) -> anyhow::Result<Db> {
         sqlx::raw_sql("PRAGMA journal_mode=WAL").execute(&pool).await?;
     }
     sqlx::raw_sql(include_str!("schema.sql")).execute(&pool).await?;
+    // Added after the table first shipped; fails harmlessly when the column is already there.
+    for column in [
+        "ALTER TABLE projects ADD COLUMN namespace TEXT NOT NULL DEFAULT ''",
+        // Who added a cluster or project; '' is shown to admins only.
+        "ALTER TABLE projects ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE cloud_connections ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''",
+    ] {
+        let _ = sqlx::raw_sql(column).execute(&pool).await;
+    }
     Ok(pool)
 }
 

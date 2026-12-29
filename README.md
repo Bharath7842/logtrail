@@ -10,10 +10,28 @@ Rust (Axum) backend, Next.js + shadcn screens, SQLite or Postgres. No AI and no 
 
 ```bash
 docker compose up -d --build
-docker compose logs logtrail     # shows the first admin password, once
 ```
 
-Open http://localhost:8080. To choose the password yourself, set `APP_ADMIN_PASSWORD` before the first start.
+Open http://localhost:8080 and sign in as **admin** / **logtrail-admin**. These defaults come from
+`docker-compose.yml`; set `APP_ADMIN_USER` and `APP_ADMIN_PASSWORD` before the first start to choose your own,
+and change the password under **Account** before others use it. (Started without a password, logtrail makes a
+random one and prints it once in its log.)
+
+### Simple workflow
+
+1. **Clusters**: enter the cluster's API server endpoint, CA certificate and a read-only service-account token.
+   **Connect** checks it first (reachable, certificate, token, permission to read pod logs) and saves it only when
+   every check passes. The page shows the kubectl commands that make the token.
+2. **Projects**: **New project**, pick the cluster and namespace, **Get pods**, keep the pods you need, put them in
+   order and write a script for each step.
+3. Search any ID in the project.
+
+### Users
+
+The admin adds users on the **Users** page. Each user adds their own clusters and projects and sees only those and
+their own search history; the admin sees everything. A user can add a cluster only with the endpoint, certificate
+and token form; the other ways (kubeconfig, AWS/Azure/Google/Oracle sign-in) can use this machine's own role or
+files, so they are for the admin.
 
 After the GitHub Actions build on `main` has passed, you can pull the image instead of building it:
 
@@ -95,6 +113,31 @@ any project. Without one, logtrail lists the services that logged the ID, in tim
 
 ## Connect real systems
 
+**Any Kubernetes cluster** (EKS, AKS, GKE, OKE, local): the **Clusters** form takes the API server endpoint, the CA
+certificate (base64 or PEM) and a service-account token. Run this once as a cluster admin to make a read-only
+account with a long-lived token and print the three values:
+
+```bash
+kubectl create serviceaccount logtrail -n kube-system
+kubectl create clusterrole logtrail-read --verb=get,list,watch --resource=pods,pods/log,namespaces,nodes
+kubectl create clusterrolebinding logtrail-read --clusterrole=logtrail-read --serviceaccount=kube-system:logtrail
+kubectl apply -f - <<'YAML'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: logtrail-token
+  namespace: kube-system
+  annotations:
+    kubernetes.io/service-account.name: logtrail
+type: kubernetes.io/service-account-token
+YAML
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.server}'; echo                      # endpoint
+kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificate-authority-data}'; echo  # CA certificate
+kubectl -n kube-system get secret logtrail-token -o jsonpath='{.data.token}' | base64 -d; echo             # token
+```
+
+The other ways, under **Advanced** on the Clusters page (admin only):
+
 | Where | What you enter | Access it needs |
 |---|---|---|
 | AWS EKS | region, then a profile, role or access key (or nothing to use the machine's role) | `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListNodegroups`, `eks:DescribeNodegroup`, and a cluster access entry |
@@ -109,7 +152,11 @@ and really reads a log line; a cluster is not marked connected on cloud sign-in 
 
 ## Database
 
-SQLite is the default and lives in the data volume. For Postgres set
+SQLite is the default: one file, `/data/logtrail.db`, in the data volume (`logtrail-data` in docker compose, the
+`logtrail-data` PersistentVolumeClaim in `deploy/kubernetes.yaml`). Clusters, encrypted tokens, projects, users and
+search history live there, so they survive restarts and new images. Tokens and other secrets are encrypted with
+`APP_SECRET_KEY` (made once in the data folder when not set). **History** keeps each user's latest 20 searches by
+default; the admin changes the number there, and anyone can delete their own searches or clear them. For Postgres set
 `DATABASE_URL=postgres://user:password@host:5432/logtrail` (see `docker-compose.postgres.yml`).
 Data is not copied from SQLite to Postgres when you switch.
 
@@ -117,7 +164,7 @@ Data is not copied from SQLite to Postgres when you switch.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `APP_ADMIN_USER`, `APP_ADMIN_PASSWORD` | `admin`, random | first account only |
+| `APP_ADMIN_USER`, `APP_ADMIN_PASSWORD` | `admin`, `logtrail-admin` in docker compose (random otherwise) | first account only |
 | `APP_SECRET_KEY` | made once in the data folder | encrypts stored credentials; set it (32+ characters) with Postgres |
 | `DATABASE_URL` | SQLite in `DATA_DIR` | |
 | `TLS_CERT`, `TLS_KEY` | none | serve HTTPS |

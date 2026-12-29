@@ -7,7 +7,9 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     environment:
-      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-}
+      # First admin account. Change the password before others use this copy.
+      APP_ADMIN_USER: ${APP_ADMIN_USER:-admin}
+      APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-logtrail-admin}
     volumes:
       - logtrail-data:/data
     extra_hosts:
