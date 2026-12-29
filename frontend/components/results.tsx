@@ -111,7 +111,7 @@ function SourceDetail({ source, searched, onClose }: { source: Source; searched:
 
 export function ResultsView({ results, onSearchFor }: { results: Results; onSearchFor?: (value: string) => void }) {
   const [open, setOpen] = React.useState<number | null>(null);
-  const { summary, sources, correlation } = results;
+  const { sources, correlation } = results;
 
   React.useEffect(() => {
     const first = sources.findIndex((s) => s.status === "ERROR");
@@ -120,14 +120,6 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
 
   return (
     <div className="flex flex-col gap-4" data-testid="results">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[["Logs searched", summary.sources], ["With your value", summary.sources_with_matches], ["With errors on it", summary.errors], ["Matching lines", summary.matches]].map(([label, n]) => (
-          <Card key={label as string} className="p-4">
-            <div className="text-xs text-muted-foreground">{label}</div>
-            <div className="text-2xl font-semibold">{n}</div>
-          </Card>
-        ))}
-      </div>
       {results.cancelled && <Notice strong>The search was cancelled, so these results are partial.</Notice>}
       {results.warnings.map((w) => <Notice key={w}>{w}</Notice>)}
       <div className="flex flex-wrap items-center gap-2">

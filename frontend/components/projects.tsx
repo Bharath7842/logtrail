@@ -2,7 +2,7 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowRight, ChevronRight, CopyPlus, FileDown, FileUp, GripVertical, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ChevronRight, CopyPlus, FileDown, FileUp, GripVertical, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { Shell } from "@/components/shell";
@@ -21,6 +21,16 @@ type Step = ProjectPod & { key: string };
 let counter = 0;
 const keyed = (p: ProjectPod): Step => ({ ...p, line_has: p.line_has ?? "", key: `s${++counter}` });
 const clock = (t: string | null) => (t ? t.slice(11, 19) : "");
+/** How long the request took, from the first step found to the last. */
+function span(lines: { timestamp: string | null }[]): string {
+  const times = lines.map((l) => (l.timestamp ? Date.parse(l.timestamp) : NaN)).filter((t) => !Number.isNaN(t));
+  if (times.length < 2) return "-";
+  const ms = Math.max(...times) - Math.min(...times);
+  if (ms < 1000) return `${ms} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
+  return `${Math.floor(ms / 3_600_000)} h ${Math.round((ms % 3_600_000) / 60_000)} min`;
+}
 
 function PodRow({ pod, n, change, copy, remove }: { pod: Step; n: number; change: (p: Partial<ProjectPod>) => void; copy: () => void; remove: () => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pod.key });
@@ -319,18 +329,16 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             {lines.length > 0 && <Badge variant={flow.level === "error" ? "danger" : "default"} className="text-sm" data-testid="project-status">{flow.status}</Badge>}
             <div className="ml-auto flex rounded-md border p-0.5 text-xs" role="tablist">
               {lines.length > 0 && <button role="tab" aria-selected={tab === "steps"} onClick={() => setTab("steps")} className={cn("cursor-pointer rounded px-2 py-1", tab === "steps" && "bg-muted font-medium")}>Steps</button>}
-              <button role="tab" aria-selected={tab === "all"} onClick={() => setTab("all")} data-testid="all-lines-tab" className={cn("cursor-pointer rounded px-2 py-1", (tab === "all" || !lines.length) && "bg-muted font-medium")}>All lines ({results.summary.matches})</button>
+              <button role="tab" aria-selected={tab === "all"} onClick={() => setTab("all")} data-testid="all-lines-tab" className={cn("cursor-pointer rounded px-2 py-1", (tab === "all" || !lines.length) && "bg-muted font-medium")}>Log lines</button>
             </div>
           </div>
-          {(tab === "all" || !lines.length) ? <ResultsView results={results} /> : <>
-          <div className="flex flex-wrap items-center gap-1 text-xs" data-testid="flow-path">
-            {lines.map((l, i) => (
-              <React.Fragment key={i}>
-                {i > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
-                <span className={cn("rounded-full border px-2 py-0.5", l.found ? "bg-muted font-medium" : "border-dashed text-muted-foreground", l.error && "border-danger/40")}>{l.name}</span>
-              </React.Fragment>
-            ))}
-          </div>
+          {(tab === "all" || !lines.length) ? <><p className="text-xs text-muted-foreground">Each pod shows 10 lines before its first line with the ID and 10 after its last one.</p><ResultsView results={results} /></> : <>
+          <p className="text-sm text-muted-foreground" data-testid="trace-summary">
+            <span className="font-medium text-foreground">{project?.name ?? results.searched.join(" ")}</span>
+            {" · "}{lines.filter((l) => l.found).length} of {lines.length} steps reached
+            {lines.some((l) => l.error) && <>{" · "}<span className="font-medium text-danger">{lines.filter((l) => l.error).length} with errors</span></>}
+            {span(lines) !== "-" && <>{" · "}{span(lines)} from first to last step</>}
+          </p>
           {results.warnings.map((w) => <Notice key={w}>{w}</Notice>)}
           <ol className="flex flex-col">
             {lines.map((l, i) => (
