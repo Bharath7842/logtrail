@@ -9,6 +9,7 @@ pub mod error;
 pub mod export;
 pub mod kubernetes;
 pub mod masking;
+pub mod project;
 pub mod search;
 pub mod sources;
 pub mod state;

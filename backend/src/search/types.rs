@@ -64,6 +64,9 @@ pub struct SearchRequest {
     pub namespaces: Vec<String>,
     #[serde(default)]
     pub servers: Vec<ServerTarget>,
+    /// Search the pods of this project, in its order. Sets the cluster and the workloads.
+    #[serde(default)]
+    pub project_id: Option<Uuid>,
     /// "auto" (best saved flow), "none", or a flow id.
     #[serde(default = "auto")]
     pub flow: String,
@@ -131,6 +134,9 @@ pub struct SourceInfo {
     pub node: String,
     pub serial: i32,
     pub previous: bool,
+    /// "namespace/Kind/name" for pods.
+    #[serde(default)]
+    pub workload: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

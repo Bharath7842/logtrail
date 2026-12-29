@@ -1,4 +1,4 @@
-use super::{admin, cluster, csp, search, trace};
+use super::{admin, cluster, csp, project, search, trace};
 use crate::state::AppState;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -44,6 +44,8 @@ pub fn router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/search/profiles/{id}", delete(search::delete_profile))
         .route("/flows", get(trace::flows).post(trace::create_flow))
         .route("/flows/{id}", put(trace::update_flow).delete(trace::delete_flow))
+        .route("/projects", get(project::projects).post(project::create_project))
+        .route("/projects/{id}", put(project::update_project).delete(project::delete_project))
         .route("/aws/profiles", get(trace::aws_profiles))
         .route("/search/execute", post(search::execute))
         .route("/search/{id}/events", get(search::events))

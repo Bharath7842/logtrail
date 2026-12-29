@@ -145,7 +145,18 @@ pub async fn delete_profile(State(state): State<AppState>, user: User, Path(id):
 }
 
 /// Validates, then runs in the background. Follow it at /search/{id}/events.
-pub async fn execute(State(state): State<AppState>, user: User, Json(req): Json<SearchRequest>) -> AppResult<Json<Value>> {
+pub async fn execute(State(state): State<AppState>, user: User, Json(mut req): Json<SearchRequest>) -> AppResult<Json<Value>> {
+    // A project names the cluster and the pods; its saved order and scripts shape the answer.
+    let project = match req.project_id {
+        Some(id) => {
+            let p = crate::project::find(&state.db, id).await?.ok_or(AppError::NotFound)?;
+            req.cluster_id = Some(p.cluster_id);
+            req.workloads = p.workloads();
+            req.servers.clear();
+            Some(p)
+        }
+        None => None,
+    };
     if req.cluster_id.is_none() && req.servers.is_empty() {
         return Err(AppError::BadRequest("Pick a cluster or a server to search".into()));
     }
@@ -183,7 +194,7 @@ pub async fn execute(State(state): State<AppState>, user: User, Json(req): Json<
     }
     audit(&state.db, &user.username, "search", &req.value.replace('\n', ", ")).await;
     tokio::spawn(async move {
-        let outcome = parallel_search::execute(state.clone(), user.clone(), req.clone(), id, plan, flows, tx.clone()).await;
+        let outcome = parallel_search::execute(state.clone(), user.clone(), req.clone(), id, plan, flows, project, tx.clone()).await;
         let error = match outcome {
             Ok(results) => {
                 let saved = history::save(&state.db, user.id, &req, &results).await;

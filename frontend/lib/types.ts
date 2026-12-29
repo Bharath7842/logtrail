@@ -9,7 +9,7 @@ export type Detection = { classification: string; severity: string; rule: string
 export type Line = { line_no: number; timestamp: string | null; original: string; display: string; is_match: boolean; matched: string[]; detections: Detection[] };
 export type Status = "ERROR" | "WARNING" | "NO_ERROR_SEEN" | "NOT_SEEN" | "INCOMPLETE";
 export type Source = {
-  kind: string; cluster: string; namespace: string; pod: string; display_name: string; container: string; node: string; serial: number; previous: boolean;
+  kind: string; cluster: string; namespace: string; pod: string; display_name: string; container: string; node: string; serial: number; previous: boolean; workload?: string;
   status: Status; match_count: number; error_count: number; lines_scanned: number; blocks: Line[][]; keywords: { keyword: string; found: boolean }[]; warnings: string[];
 };
 export type Results = {
@@ -23,7 +23,11 @@ export type Results = {
   };
   warnings: string[];
   trace?: Trace;
+  project?: { id: string; name: string; lines: ProjectLine[] };
 };
+export type ProjectPod = { workload: string; name: string; script: string };
+export type Project = { id?: string; name: string; cluster_id: string; pods: ProjectPod[] };
+export type ProjectLine = { name: string; workload: string; found: boolean; error: boolean; text: string; timestamp: string | null; count: number; source: number | null };
 export type TraceRow = { timestamp: string | null; code: string; hop: string; service: string; outcome: string; error: boolean; source: number; line_no: number };
 export type Trace = { flow: string; status: string; level: string; notes: { level: string; text: string }[]; rows: TraceRow[]; missing: string[] };
 export type Flow = {

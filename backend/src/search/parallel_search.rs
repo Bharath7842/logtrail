@@ -9,6 +9,7 @@ use crate::correlation::transaction::{Correlation, correlate};
 use crate::detection::error_detector::ErrorDetector;
 use crate::kubernetes::discovery::{self, PodInfo};
 use crate::masking::mask;
+use crate::project::{self, Project, ProjectLine};
 use crate::sources::server::{self, Session};
 use crate::state::{AppState, User};
 use crate::trace::{self, Compiled};
@@ -47,6 +48,16 @@ pub struct SearchResults {
     pub warnings: Vec<String>,
     #[serde(default)]
     pub trace: trace::Trace,
+    /// One sentence per pod when a project was searched.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectResult>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectResult {
+    pub id: Uuid,
+    pub name: String,
+    pub lines: Vec<ProjectLine>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -69,6 +80,7 @@ async fn pod_jobs(
     state: &AppState,
     user: &User,
     req: &SearchRequest,
+    project: Option<&Project>,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<(Option<kube::Client>, String, Vec<PodJob>)> {
     let Some(cluster_id) = req.cluster_id else {
@@ -112,8 +124,20 @@ async fn pod_jobs(
                         node: pod.node.clone(),
                         serial: config.map_or(0, |c| c.serial_number),
                         previous,
+                        workload: pod.workload.clone(),
                     },
                 });
+            }
+        }
+    }
+    // A project's own order and names win over the saved arrangement.
+    if let Some(p) = project {
+        for j in &mut jobs {
+            if let Some(i) = p.pods.iter().position(|x| x.workload == j.info.workload) {
+                j.info.serial = i as i32 + 1;
+                if !p.pods[i].name.trim().is_empty() {
+                    j.info.display_name = p.pods[i].name.clone();
+                }
             }
         }
     }
@@ -258,6 +282,7 @@ pub async fn build_plan(state: &AppState, req: &SearchRequest, cancel: Cancellat
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn execute(
     state: AppState,
     user: User,
@@ -265,12 +290,13 @@ pub async fn execute(
     id: Uuid,
     plan: Arc<Plan>,
     flows: Vec<Compiled>,
+    project: Option<Project>,
     progress: tokio::sync::watch::Sender<Progress>,
 ) -> anyhow::Result<SearchResults> {
     let started = plan.now;
     let mut warnings = Vec::new();
     progress.send_modify(|p| p.current = "Finding pods".into());
-    let (client, cluster, jobs) = match pod_jobs(&state, &user, &req, &mut warnings).await {
+    let (client, cluster, jobs) = match pod_jobs(&state, &user, &req, project.as_ref(), &mut warnings).await {
         Ok(v) => v,
         // A broken cluster must not stop the server search.
         Err(e) if !req.servers.is_empty() => {
@@ -356,8 +382,13 @@ pub async fn execute(
         cancelled: plan.cancel.is_cancelled(),
         cluster,
         summary,
-        sources,
         correlation,
+        project: project.map(|p| ProjectResult {
+            id: p.id,
+            name: p.name.clone(),
+            lines: project::lines(&p, &sources),
+        }),
+        sources,
         warnings,
         trace,
     })

@@ -1,0 +1,228 @@
+"use client";
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
+import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { GripVertical, Plus, RefreshCw, Search, X } from "lucide-react";
+import * as React from "react";
+import { Shell } from "@/components/shell";
+import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select } from "@/components/ui";
+import { api } from "@/lib/api";
+import { runSearch } from "@/lib/search";
+import type { Cluster, Pod, Progress, Project, ProjectPod, Results } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+const short = (workload: string) => workload.split("/").pop() || workload;
+const clock = (t: string | null) => (t ? t.slice(11, 19) : "");
+
+function PodRow({ pod, n, change, remove }: { pod: ProjectPod; n: number; change: (p: Partial<ProjectPod>) => void; remove: () => void }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pod.workload });
+  return (
+    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} data-testid="project-pod"
+      className={cn("grid items-center gap-2 rounded-lg border bg-background p-2 md:grid-cols-[auto_2rem_minmax(10rem,1fr)_minmax(14rem,2fr)_auto]", isDragging && "relative z-10 shadow-lg")}>
+      <button {...attributes} {...listeners} aria-label={`Move ${short(pod.workload)}`} className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing">
+        <GripVertical className="size-4" />
+      </button>
+      <span className="text-sm font-semibold">{n}</span>
+      <div className="min-w-0">
+        <Input aria-label="Name" placeholder={short(pod.workload)} value={pod.name} onChange={(e) => change({ name: e.target.value })} />
+        <div className="mt-1 truncate text-xs text-muted-foreground" title={pod.workload}>{pod.workload}</div>
+      </div>
+      <Input aria-label="Script" placeholder="User @user sent request for @id" value={pod.script} onChange={(e) => change({ script: e.target.value })} />
+      <Button variant="ghost" size="icon" aria-label={`Remove ${short(pod.workload)}`} onClick={remove}><X /></Button>
+    </div>
+  );
+}
+
+function Setup({ project, clusters, onSaved, onDeleted }: { project: Project; clusters: Cluster[]; onSaved: (id: string) => void; onDeleted: () => void }) {
+  const [draft, setDraft] = React.useState<Project>(project);
+  const [message, setMessage] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
+  React.useEffect(() => { setDraft(project); setMessage(""); }, [project]);
+
+  const setPods = (pods: ProjectPod[]) => setDraft((d) => ({ ...d, pods }));
+
+  /** Adds every pod of the cluster that is not in the list yet, at the end. */
+  async function getPods() {
+    if (!draft.cluster_id) return;
+    setBusy(true); setMessage("");
+    try {
+      const data = await api<{ pods: Pod[] }>(`/cluster/pods?cluster_id=${draft.cluster_id}`);
+      const have = new Set(draft.pods.map((p) => p.workload));
+      const added = [...new Set(data.pods.map((p) => p.workload))].filter((w) => !have.has(w)).sort();
+      setPods([...draft.pods, ...added.map((workload) => ({ workload, name: "", script: "" }))]);
+      setMessage(added.length ? `${added.length} pod(s) added. Remove the ones you don't need.` : "No new pods.");
+    } catch (e: any) {
+      setMessage(e.message);
+    }
+    setBusy(false);
+  }
+
+  function dragEnd({ active, over }: DragEndEvent) {
+    if (!over || active.id === over.id) return;
+    const from = draft.pods.findIndex((p) => p.workload === active.id);
+    const to = draft.pods.findIndex((p) => p.workload === over.id);
+    setPods(arrayMove(draft.pods, from, to));
+  }
+
+  async function save() {
+    try {
+      const r = project.id ? await api(`/projects/${project.id}`, "PUT", draft) : await api("/projects", "POST", draft);
+      setMessage("Saved. Every search in this project uses this order and these scripts.");
+      onSaved(project.id || r.id);
+    } catch (e: any) {
+      setMessage(e.message);
+    }
+  }
+
+  async function remove() {
+    if (!project.id || !confirm(`Delete the project "${project.name}"?`)) return;
+    await api(`/projects/${project.id}`, "DELETE").then(onDeleted).catch((e) => setMessage(e.message));
+  }
+
+  return (
+    <Card>
+      <CardTitle>{project.id ? "Setup" : "New project"}</CardTitle>
+      <div className="flex flex-wrap items-end gap-2">
+        <Label>Name<Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="MNP porting" /></Label>
+        <Label>Cluster
+          <Select value={draft.cluster_id} onChange={(e) => setDraft({ ...draft, cluster_id: e.target.value, pods: [] })}>
+            {!clusters.length && <option value="">No clusters yet</option>}
+            {clusters.map((c) => <option key={c.id} value={c.id}>{c.provider.toUpperCase()} · {c.cluster_name}</option>)}
+          </Select>
+        </Label>
+        <Button variant="outline" onClick={getPods} disabled={!draft.cluster_id || busy}><RefreshCw /> {busy ? "Getting pods…" : "Get pods"}</Button>
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">
+        Drag to change the order. The script is the sentence shown after a search: <b>@id</b> is what you searched, <b>@time</b> the time,
+        <b> @count</b> the lines found, and any other <b>@name</b> takes name=value from the log line (or what you searched when the line has none).
+        An empty script shows the log line.
+      </p>
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
+        <SortableContext items={draft.pods.map((p) => p.workload)} strategy={verticalListSortingStrategy}>
+          <div className="mt-3 flex flex-col gap-2">
+            {draft.pods.map((p, i) => (
+              <PodRow key={p.workload} pod={p} n={i + 1}
+                change={(patch) => setPods(draft.pods.map((x) => (x.workload === p.workload ? { ...x, ...patch } : x)))}
+                remove={() => setPods(draft.pods.filter((x) => x.workload !== p.workload))} />
+            ))}
+          </div>
+        </SortableContext>
+      </DndContext>
+      {!draft.pods.length && <p className="mt-3 text-sm text-muted-foreground">Press Get pods to list the pods of the cluster.</p>}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <Button onClick={save} disabled={!draft.name.trim() || !draft.pods.length}>Save project</Button>
+        {project.id && <Button variant="ghost" onClick={remove}>Delete</Button>}
+        {message && <span className="text-sm">{message}</span>}
+      </div>
+    </Card>
+  );
+}
+
+function SearchBox({ project }: { project: Project }) {
+  const [value, setValue] = React.useState("");
+  const [hours, setHours] = React.useState(24);
+  const [busy, setBusy] = React.useState(false);
+  const [progress, setProgress] = React.useState<Progress | null>(null);
+  const [error, setError] = React.useState("");
+  const [results, setResults] = React.useState<Results | null>(null);
+  const [open, setOpen] = React.useState<number | null>(null);
+  React.useEffect(() => { setResults(null); setError(""); }, [project.id]);
+
+  async function run(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setError(""); setResults(null); setOpen(null);
+    try {
+      setResults(await runSearch({ value, project_id: project.id, flow: "none", time: { last_minutes: hours * 60 } }, setProgress));
+    } catch (err: any) {
+      setError(err.message);
+    }
+    setBusy(false); setProgress(null);
+  }
+
+  const lines = results?.project?.lines ?? [];
+  return (
+    <Card>
+      <form onSubmit={run} className="flex flex-wrap items-end gap-2">
+        <Label className="min-w-64 flex-1">ID or text<Input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Porting ID, mobile number…" /></Label>
+        <Label>Since
+          <Select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+            {[1, 6, 24, 72, 168].map((h) => <option key={h} value={h}>{h < 24 ? `${h} hour${h > 1 ? "s" : ""}` : `${h / 24} day${h > 24 ? "s" : ""}`} ago</option>)}
+          </Select>
+        </Label>
+        <Button type="submit" disabled={busy || !value.trim()}><Search /> {busy ? "Searching…" : "Search"}</Button>
+      </form>
+      {progress && <p className="mt-2 text-sm text-muted-foreground">{progress.done} of {progress.total} logs read, {progress.matches} lines found</p>}
+      <Notice strong>{error}</Notice>
+      {results && (
+        <div className="mt-4 flex flex-col gap-1" data-testid="project-result">
+          {results.warnings.map((w) => <Notice key={w}>{w}</Notice>)}
+          {lines.map((l, i) => (
+            <div key={l.workload} className="rounded-md border">
+              <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} data-testid="project-line"
+                className={cn("grid w-full grid-cols-[2rem_minmax(8rem,12rem)_1fr_auto] items-center gap-2 p-2 text-left text-sm", l.found && "cursor-pointer hover:bg-muted", !l.found && "text-muted-foreground")}>
+                <span className="font-semibold">{i + 1}</span>
+                <span className="truncate font-medium">{l.name}</span>
+                <span className={cn("break-words", l.error && "font-semibold")}>{l.found ? l.text : "not found"}</span>
+                <span className="flex items-center gap-2 font-mono text-xs">
+                  {clock(l.timestamp)}
+                  {l.error && <Badge>error</Badge>}
+                  {l.count > 1 && <Badge variant="muted">{l.count} lines</Badge>}
+                </span>
+              </button>
+              {open === i && l.source !== null && (
+                <div className="max-h-72 overflow-auto border-t bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
+                  {results.sources.filter((s) => s.workload === l.workload).flatMap((s) => s.blocks.flat().filter((x) => x.is_match)).map((x, k) => (
+                    <div key={k}>{clock(x.timestamp)} {x.display}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Screen() {
+  const [clusters, setClusters] = React.useState<Cluster[]>([]);
+  const [projects, setProjects] = React.useState<Project[]>([]);
+  const [chosen, setChosen] = React.useState<string>("");
+  const [error, setError] = React.useState("");
+
+  const load = React.useCallback(async (pick?: string) => {
+    try {
+      const [c, p] = await Promise.all([api<Cluster[]>("/clusters"), api<Project[]>("/projects")]);
+      setClusters(c); setProjects(p);
+      setChosen((now) => pick ?? (now || p[0]?.id || "new"));
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }, []);
+  React.useEffect(() => { load(); }, [load]);
+
+  const fresh = React.useMemo<Project>(() => ({ name: "", cluster_id: clusters[0]?.id ?? "", pods: [] }), [clusters]);
+  const project = projects.find((p) => p.id === chosen);
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select className="w-auto min-w-56" value={chosen} onChange={(e) => setChosen(e.target.value)} aria-label="Project">
+          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {chosen === "new" && <option value="new">New project</option>}
+        </Select>
+        <Button variant="outline" onClick={() => setChosen("new")}><Plus /> New project</Button>
+      </div>
+      <Notice strong>{error}</Notice>
+      {project && <SearchBox project={project} />}
+      {(project || chosen === "new") && (
+        <Setup project={project ?? fresh} clusters={clusters} onSaved={(id) => load(id)} onDeleted={() => { setChosen(""); load(); }} />
+      )}
+    </>
+  );
+}
+
+export default function Page() {
+  return <Shell title="Projects"><Screen /></Shell>;
+}

@@ -39,3 +39,5 @@ CREATE TABLE IF NOT EXISTS search_history (
   search_value TEXT NOT NULL, time_range TEXT NOT NULL, result_summary TEXT NOT NULL, results TEXT NOT NULL, search_timestamp TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit_log (
   id TEXT PRIMARY KEY, username TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, cluster_id TEXT NOT NULL, pods TEXT NOT NULL, updated_at TEXT NOT NULL);

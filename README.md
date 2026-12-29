@@ -46,6 +46,16 @@ With compose, add `- ~/.aws:/home/logtrail/.aws:ro` under `volumes`. The contain
 so on a Linux host that user must be able to read the files. When a temporary sign-in expires, sign in
 again on your machine and press **Refresh pods**.
 
+## Projects: set up once, search many times
+
+1. Open **Projects**, press **New project**, give it a name and pick the cluster.
+2. Press **Get pods**. Every pod of the cluster is listed; remove the ones you don't need and drag the rest into order.
+3. Give each pod a **script**: the sentence shown after a search, like `User @user sent request for @id`.
+   `@id` is what you searched, `@time` the time, `@count` the lines found, and any other `@name` takes
+   `name=value` from the log line (or what you searched when the line has none). An empty script shows the line.
+4. **Save project**. Every search in the project then shows one line per pod, in your order. To change it, edit and save again;
+   **Get pods** adds new pods at the end.
+
 ## Flows: teach it your own hops
 
 A flow is the path a request should take in your system. It is data, not code, so the same app works for
