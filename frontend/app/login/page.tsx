@@ -35,7 +35,7 @@ export default function Login() {
       <section className="flex flex-col justify-between p-6 sm:p-10">
         <Logo />
         <div className="mx-auto w-full max-w-sm animate-rise py-10">
-          <h1 className="text-3xl font-semibold tracking-tight">Welcome back</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">Sign in</h1>
           <p className="mt-2 mb-8 text-sm text-muted-foreground">Sign in to trace an ID across your pods.</p>
           <form onSubmit={submit} className="flex flex-col gap-4">
             <Label>User name<Input name="username" autoComplete="username" required className="h-11" autoFocus /></Label>
