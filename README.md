@@ -77,16 +77,15 @@ kubectl -n logtrail rollout restart deployment/logtrail && kubectl -n logtrail r
 
 ## Trace a transaction
 
-1. Pick the log source: **Kubernetes pods** (cluster, namespace, pods) or **Server log files**.
-2. Type the ID and the time range: **Since** 1 hour to 7 days ago, or **Around a time** (UTC) plus or minus some hours.
-3. Press **Trace**. You get a status, one row per hop (time, hop, pod, outcome), the hops with no lines,
-   the raw lines, and the lines within 2 seconds of any row you click.
-
-**No sample data needed to learn it:** press **Try it with sample data** on the Trace screen.
+1. On **Trace**, pick the project (see Projects below), type the ID and the time: 1 hour to 7 days ago, or
+   **Around a time** (UTC) plus or minus some hours.
+2. Press **Search**. You get a status (such as "error seen in mnp-donor-operator") and one row per step in your
+   order, with the script's sentence; open a row to see its log lines. **Edit setup** changes the project's pods and scripts.
+3. With no project yet, Trace offers **New project**.
 
 ### AWS profiles from your machine
 
-To pick your own AWS CLI profiles (including temporary ones from a single sign-on tool) on the Trace screen,
+To use your own AWS CLI profiles (including temporary ones from a single sign-on tool) for an AWS connection,
 share the folder with the container, read only:
 
 ```bash
@@ -96,7 +95,7 @@ docker run -d --name logtrail -p 127.0.0.1:8080:8080 -v logtrail-data:/data \
 
 With compose, add `- ~/.aws:/home/logtrail/.aws:ro` under `volumes`. The container runs as user 10001,
 so on a Linux host that user must be able to read the files. When a temporary sign-in expires, sign in
-again on your machine and press **Refresh pods**.
+again on your machine and press **Get pods** again.
 
 ## Projects: set up once, search many times
 
@@ -105,44 +104,19 @@ again on your machine and press **Refresh pods**.
 3. Each row is a **step**. **Line has** picks the log line for the step (like `received`); leave it empty for any line
    with the ID. The **script** is the sentence shown when the step is found, like `Request @id received`;
    `@id` (or `@search`) becomes what you searched. The copy button gives a pod another step (one pod can log several steps).
-   Running the **Mock test** adds a sample **MNP porting** project: search `PRT-1001` (completed) or `PRT-1002`
-   (rejected by the donor operator).
 4. **Save project**. Every search in the project then shows one row per step, in your order; open a row to see its log lines. To change it, edit and save again;
    **Get pods** adds new pods at the end.
 
-## Flows: teach it your own hops
-
-A flow is the path a request should take in your system. It is data, not code, so the same app works for
-any project. Without one, logtrail lists the services that logged the ID, in time order.
-
-- **Fastest way:** trace a good transaction with **Flow: No flow**, then press **Save as flow**.
-- **Edit** on the **Flows** screen: a hop has a code, a name, a pod or file pattern and an optional message pattern.
-- **Edit as JSON** for the rest. **Import** and **Export** share flows between installs.
-
-| JSON field | Meaning |
-|---|---|
-| `applies_when` | pattern; the flow is picked automatically only for IDs whose lines match it |
-| `hops[].service`, `message`, `exclude` | patterns for the pod or file name and the line |
-| `hops[].optional`, `skipped_if` | do not report the hop as missing (always, or when another hop was seen) |
-| `hops[].near` | for services that do not log the ID: `find` lines within `within_seconds` of the `anchors` hops |
-| `outcomes[]` | `pattern` and `label` (use `$1` for the captured text) to show short outcomes |
-| `rules[]` | `status` or `note`, `level` (`ok`, `warning`, `error`), `when` and `unless` conditions; the first matching status wins |
-| `burst_seconds` | lines of one hop this close together become one row |
-
-`backend/src/trace/sample_flow.json` is a complete example.
-
 ## Try it
 
-1. **Mock test (no setup).** Sign in, open **Mock test**, press **Run mock test**. It searches a built-in
-   mock cluster and mock server for `898888377` and checks the answers.
-2. **Docker Desktop Kubernetes (real pods).** Turn Kubernetes on in Docker Desktop, then:
+1. **Docker Desktop Kubernetes (real pods).** Turn Kubernetes on in Docker Desktop, then:
 
    ```bash
    kubectl --context docker-desktop apply -f deploy/sample-pods.yaml
    kubectl config view --raw --minify --context docker-desktop
    ```
 
-   In **Clouds**, add a **Kubeconfig** connection and paste that output. Search for `898888377`.
+   In **Clusters** > **Advanced**, add a **Kubeconfig** connection and paste that output. Make a project on it and trace `898888377`.
    This output holds a cluster key: paste it only into your own logtrail.
 
 ## Connect real systems

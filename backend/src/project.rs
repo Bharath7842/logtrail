@@ -130,6 +130,12 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
             match found.first() {
                 Some((source, l)) => {
                     let searched = l.matched.first().cloned().unwrap_or_default();
+                    // Trace shows the step's script; a step without one just says it was reached.
+                    let text = if p.script.trim().is_empty() {
+                        format!("Reached {name}")
+                    } else {
+                        render(&p.script, &l.display, &searched)
+                    };
                     ProjectLine {
                         name,
                         workload: p.workload.clone(),
@@ -144,7 +150,7 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
                             .collect(),
                         found: true,
                         error: found.iter().any(|(_, l)| l.detections.iter().any(|d| d.severity != "low")),
-                        text: render(&p.script, &l.display, &searched),
+                        text,
                         timestamp: l.timestamp,
                         count: found.len() as u64,
                         source: Some(*source),

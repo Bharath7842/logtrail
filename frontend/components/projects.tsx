@@ -2,7 +2,7 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronRight, CopyPlus, GripVertical, Pencil, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ArrowRight, ChevronRight, CopyPlus, GripVertical, Pencil, Plus, RefreshCw, Search, X } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { Shell } from "@/components/shell";
@@ -186,7 +186,16 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew }: { project
   }
 
   const lines = results?.project?.lines ?? [];
-  const trace = results?.trace;
+  const flow = React.useMemo(() => {
+    const at = (l: { name: string }) => lines.indexOf(l as (typeof lines)[number]) + 1;
+    const bad = lines.find((l) => l.error);
+    const found = lines.filter((l) => l.found);
+    const last = found[found.length - 1];
+    if (bad) return { level: "error", status: `Error at step ${at(bad)}, ${bad.name}` };
+    if (!last) return { level: "ok", status: "No step found for this ID" };
+    if (last === lines[lines.length - 1] && found.length === lines.length) return { level: "ok", status: "Went through every step" };
+    return { level: "ok", status: `Last reached step ${at(last)}, ${last.name}` };
+  }, [lines]);
   return (
     <>
       <Card className="p-4">
@@ -223,36 +232,44 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew }: { project
       </Card>
       <Notice strong>{error}</Notice>
       {results && (
-        <Card className="flex min-w-0 flex-col gap-1" data-testid="project-result">
-          {trace && (
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-              <span className="font-medium">Status</span>
-              <Badge variant={trace.level === "error" ? "default" : "outline"} className="text-sm" data-testid="project-status">{trace.status}</Badge>
-              <Link className="ml-auto text-xs text-muted-foreground underline" href={`/search/?result=${results.id}`}>Full results</Link>
-            </div>
-          )}
+        <Card className="flex min-w-0 flex-col gap-3" data-testid="project-result">
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant={flow.level === "error" ? "default" : "outline"} className="text-sm" data-testid="project-status">{flow.status}</Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 text-xs" data-testid="flow-path">
+            {lines.map((l, i) => (
+              <React.Fragment key={i}>
+                {i > 0 && <ArrowRight className="size-3 text-muted-foreground" />}
+                <span className={cn("rounded-full border px-2 py-0.5", l.found ? "bg-muted font-medium" : "border-dashed text-muted-foreground", l.error && "border-primary bg-primary text-primary-foreground")}>{l.name}</span>
+              </React.Fragment>
+            ))}
+          </div>
           {results.warnings.map((w) => <Notice key={w}>{w}</Notice>)}
-          {lines.map((l, i) => (
-            <div key={i} className="min-w-0 rounded-md border">
-              <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} aria-expanded={open === i} data-testid="project-line"
-                className={cn("grid w-full grid-cols-[1rem_1.5rem_minmax(5rem,11rem)_minmax(0,1fr)_auto] items-center gap-2 p-2 text-left text-sm", l.found && "cursor-pointer hover:bg-muted", !l.found && "text-muted-foreground")}>
-                <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === i && "rotate-90", !l.found && "invisible")} />
-                <span className="font-semibold">{i + 1}</span>
-                <span className="truncate font-medium" title={l.name}>{l.name}</span>
-                <span className={cn("min-w-0 [overflow-wrap:anywhere]", l.error && "font-semibold")}>{l.found ? l.text : "not found"}</span>
-                <span className="flex items-center gap-2 font-mono text-xs whitespace-nowrap">
-                  {clock(l.timestamp)}
-                  {l.error && <Badge>error</Badge>}
-                  {l.count > 1 && <Badge variant="muted">{l.count} lines</Badge>}
-                </span>
-              </button>
-              {open === i && l.found && (
-                <div className="max-h-72 overflow-auto border-t bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
-                  {l.matches.map((x, k) => <div key={k}>{clock(x.timestamp)} {x.text}</div>)}
-                </div>
-              )}
-            </div>
-          ))}
+          <ol className="flex flex-col">
+            {lines.map((l, i) => (
+              <li key={i} className="relative pl-8" data-testid="project-line">
+                {i < lines.length - 1 && <span className="absolute top-5 bottom-0 left-[0.6rem] w-px bg-border" />}
+                <span className={cn("absolute top-1.5 left-0 flex size-5 items-center justify-center rounded-full border text-[10px] font-semibold", l.found ? "bg-foreground text-background" : "border-dashed bg-background text-muted-foreground", l.error && "bg-primary")}>{i + 1}</span>
+                <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} aria-expanded={open === i}
+                  className={cn("grid w-full grid-cols-[minmax(0,1fr)_auto] items-start gap-3 rounded-md px-2 py-1.5 text-left", l.found && "cursor-pointer hover:bg-muted")}>
+                  <span className="min-w-0">
+                    <span className="block text-xs text-muted-foreground">{l.name}</span>
+                    <span className={cn("block text-sm [overflow-wrap:anywhere]", !l.found && "text-muted-foreground", l.error && "font-semibold")}>{l.found ? l.text : "Not reached"}</span>
+                  </span>
+                  <span className="flex items-center gap-2 pt-1 font-mono text-xs whitespace-nowrap">
+                    {clock(l.timestamp)}
+                    {l.error && <Badge>error</Badge>}
+                    {l.found && <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === i && "rotate-90")} />}
+                  </span>
+                </button>
+                {open === i && l.found && (
+                  <div className="mx-2 mb-2 max-h-72 overflow-auto rounded-md bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
+                    {l.matches.map((x, k) => <div key={k}>{clock(x.timestamp)} {x.text}</div>)}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
         </Card>
       )}
     </>
