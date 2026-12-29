@@ -342,10 +342,11 @@ pub async fn load_mock(State(state): State<AppState>, user: User) -> AppResult<J
             cluster_id: crate::storage::database::parse_id(&cluster_id),
             pods: mock::MNP_PROJECT
                 .iter()
-                .map(|(workload, name, script)| crate::project::ProjectPod {
+                .map(|(workload, name, line_has, script)| crate::project::ProjectPod {
                     workload: workload.to_string(),
                     name: name.to_string(),
                     script: script.to_string(),
+                    line_has: line_has.to_string(),
                 })
                 .collect(),
         };

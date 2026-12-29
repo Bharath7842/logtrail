@@ -2,7 +2,7 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical, Pencil, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ChevronRight, CopyPlus, GripVertical, Pencil, Plus, RefreshCw, Search, X } from "lucide-react";
 import * as React from "react";
 import { Shell } from "@/components/shell";
 import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select } from "@/components/ui";
@@ -12,32 +12,39 @@ import type { Cluster, Pod, Progress, Project, ProjectPod, Results } from "@/lib
 import { cn } from "@/lib/utils";
 
 const short = (workload: string) => workload.split("/").pop() || workload;
+const COLUMNS = "grid-cols-[auto_1.5rem_minmax(8rem,1fr)_minmax(7rem,0.8fr)_minmax(12rem,2fr)_auto_auto]";
+/** A step while it is edited; the key lets one pod have several steps. */
+type Step = ProjectPod & { key: string };
+let counter = 0;
+const keyed = (p: ProjectPod): Step => ({ ...p, line_has: p.line_has ?? "", key: `s${++counter}` });
 const clock = (t: string | null) => (t ? t.slice(11, 19) : "");
 
-function PodRow({ pod, n, change, remove }: { pod: ProjectPod; n: number; change: (p: Partial<ProjectPod>) => void; remove: () => void }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pod.workload });
+function PodRow({ pod, n, change, copy, remove }: { pod: Step; n: number; change: (p: Partial<ProjectPod>) => void; copy: () => void; remove: () => void }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pod.key });
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} data-testid="project-pod"
-      className={cn("grid grid-cols-[auto_1.5rem_minmax(8rem,1fr)_minmax(12rem,2fr)_auto] items-center gap-2 rounded-lg border bg-background p-2", isDragging && "relative z-10 shadow-lg")}>
+      className={cn("grid items-center gap-2 rounded-lg border bg-background p-2", COLUMNS, isDragging && "relative z-10 shadow-lg")}>
       <button {...attributes} {...listeners} aria-label={`Move ${short(pod.workload)}`} className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing">
         <GripVertical className="size-4" />
       </button>
       <span className="text-sm font-semibold">{n}</span>
-      <Input aria-label="Name" title={pod.workload} placeholder={short(pod.workload)} value={pod.name} onChange={(e) => change({ name: e.target.value })} />
+      <Input aria-label="Pod name" title={pod.workload} placeholder={short(pod.workload)} value={pod.name} onChange={(e) => change({ name: e.target.value })} />
+      <Input aria-label="Line has" placeholder="any line" value={pod.line_has} onChange={(e) => change({ line_has: e.target.value })} />
       <Input aria-label="Script" placeholder="Port request @portid received" value={pod.script} onChange={(e) => change({ script: e.target.value })} />
-      <Button variant="ghost" size="icon" aria-label={`Remove ${short(pod.workload)}`} onClick={remove}><X /></Button>
+      <Button variant="ghost" size="icon" aria-label={`Add a step for ${short(pod.workload)}`} title="Add another step for this pod" onClick={copy}><CopyPlus /></Button>
+      <Button variant="ghost" size="icon" aria-label={`Remove step ${n}`} onClick={remove}><X /></Button>
     </div>
   );
 }
 
 function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Project; clusters: Cluster[]; onSaved: (id: string) => void; onDeleted: () => void; onClose: () => void }) {
-  const [draft, setDraft] = React.useState<Project>(project);
+  const [draft, setDraft] = React.useState<Omit<Project, "pods"> & { pods: Step[] }>({ ...project, pods: project.pods.map(keyed) });
   const [message, setMessage] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
-  React.useEffect(() => { setDraft(project); setMessage(""); }, [project]);
+  React.useEffect(() => { setDraft({ ...project, pods: project.pods.map(keyed) }); setMessage(""); }, [project]);
 
-  const setPods = (pods: ProjectPod[]) => setDraft((d) => ({ ...d, pods }));
+  const setPods = (pods: Step[]) => setDraft((d) => ({ ...d, pods }));
 
   /** Adds every pod of the cluster that is not in the list yet, at the end. */
   async function getPods() {
@@ -47,7 +54,7 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
       const data = await api<{ pods: Pod[] }>(`/cluster/pods?cluster_id=${draft.cluster_id}`);
       const have = new Set(draft.pods.map((p) => p.workload));
       const added = [...new Set(data.pods.map((p) => p.workload))].filter((w) => !have.has(w)).sort();
-      setPods([...draft.pods, ...added.map((workload) => ({ workload, name: "", script: "" }))]);
+      setPods([...draft.pods, ...added.map((workload) => keyed({ workload, name: "", script: "", line_has: "" }))]);
       setMessage(added.length ? `${added.length} pod(s) added. Remove the ones you don't need.` : "No new pods.");
     } catch (e: any) {
       setMessage(e.message);
@@ -57,14 +64,15 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
 
   function dragEnd({ active, over }: DragEndEvent) {
     if (!over || active.id === over.id) return;
-    const from = draft.pods.findIndex((p) => p.workload === active.id);
-    const to = draft.pods.findIndex((p) => p.workload === over.id);
+    const from = draft.pods.findIndex((p) => p.key === active.id);
+    const to = draft.pods.findIndex((p) => p.key === over.id);
     setPods(arrayMove(draft.pods, from, to));
   }
 
   async function save() {
     try {
-      const r = project.id ? await api(`/projects/${project.id}`, "PUT", draft) : await api("/projects", "POST", draft);
+      const body = { ...draft, pods: draft.pods.map(({ key, ...p }) => p) };
+      const r = project.id ? await api(`/projects/${project.id}`, "PUT", body) : await api("/projects", "POST", body);
       onSaved(project.id || r.id);
     } catch (e: any) {
       setMessage(e.message);
@@ -93,21 +101,22 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
         <Button variant="outline" onClick={getPods} disabled={!draft.cluster_id || busy}><RefreshCw /> {busy ? "Getting pods…" : "Get pods"}</Button>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
-        Drag to change the order. The script is the sentence shown after a search; any <b>@word</b> becomes the ID you searched,
-        like <b>Port request @portid received</b>. An empty script shows the log line.
+        Each row is a step, in order. <b>Line has</b> picks the log line for the step (like <b>received</b>); leave it empty for any line with the ID.
+        The script is the sentence shown when the step is found; any <b>@word</b> becomes the ID you searched. Use the copy button to give a pod another step. Drag to change the order.
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
-        <SortableContext items={draft.pods.map((p) => p.workload)} strategy={verticalListSortingStrategy}>
+        <SortableContext items={draft.pods.map((p) => p.key)} strategy={verticalListSortingStrategy}>
           {draft.pods.length > 0 && (
-            <div className="mt-3 grid grid-cols-[auto_1.5rem_minmax(8rem,1fr)_minmax(12rem,2fr)_auto] gap-2 px-2 text-xs font-medium text-muted-foreground">
-              <span className="w-4" /><span>#</span><span>Pod</span><span>Script</span><span className="w-9" />
+            <div className={cn("mt-3 grid gap-2 px-2 text-xs font-medium text-muted-foreground", COLUMNS)}>
+              <span className="w-4" /><span>#</span><span>Pod</span><span>Line has</span><span>Script</span><span className="w-9" /><span className="w-9" />
             </div>
           )}
           <div className="mt-1 flex flex-col gap-2">
             {draft.pods.map((p, i) => (
-              <PodRow key={p.workload} pod={p} n={i + 1}
-                change={(patch) => setPods(draft.pods.map((x) => (x.workload === p.workload ? { ...x, ...patch } : x)))}
-                remove={() => setPods(draft.pods.filter((x) => x.workload !== p.workload))} />
+              <PodRow key={p.key} pod={p} n={i + 1}
+                change={(patch) => setPods(draft.pods.map((x) => (x.key === p.key ? { ...x, ...patch } : x)))}
+                copy={() => setPods([...draft.pods.slice(0, i + 1), keyed({ workload: p.workload, name: p.name, line_has: "", script: "" }), ...draft.pods.slice(i + 1)])}
+                remove={() => setPods(draft.pods.filter((x) => x.key !== p.key))} />
             ))}
           </div>
         </SortableContext>
@@ -162,9 +171,10 @@ function SearchBox({ project }: { project: Project }) {
         <div className="mt-4 flex flex-col gap-1" data-testid="project-result">
           {results.warnings.map((w) => <Notice key={w}>{w}</Notice>)}
           {lines.map((l, i) => (
-            <div key={l.workload} className="rounded-md border">
-              <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} data-testid="project-line"
-                className={cn("grid w-full grid-cols-[2rem_minmax(8rem,12rem)_1fr_auto] items-center gap-2 p-2 text-left text-sm", l.found && "cursor-pointer hover:bg-muted", !l.found && "text-muted-foreground")}>
+            <div key={i} className="rounded-md border">
+              <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} aria-expanded={open === i} data-testid="project-line"
+                className={cn("grid w-full grid-cols-[1rem_2rem_minmax(8rem,12rem)_1fr_auto] items-center gap-2 p-2 text-left text-sm", l.found && "cursor-pointer hover:bg-muted", !l.found && "text-muted-foreground")}>
+                <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === i && "rotate-90", !l.found && "invisible")} />
                 <span className="font-semibold">{i + 1}</span>
                 <span className="truncate font-medium">{l.name}</span>
                 <span className={cn("break-words", l.error && "font-semibold")}>{l.found ? l.text : "not found"}</span>
@@ -174,11 +184,9 @@ function SearchBox({ project }: { project: Project }) {
                   {l.count > 1 && <Badge variant="muted">{l.count} lines</Badge>}
                 </span>
               </button>
-              {open === i && l.source !== null && (
+              {open === i && l.found && (
                 <div className="max-h-72 overflow-auto border-t bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
-                  {results.sources.filter((s) => s.workload === l.workload).flatMap((s) => s.blocks.flat().filter((x) => x.is_match)).map((x, k) => (
-                    <div key={k}>{clock(x.timestamp)} {x.display}</div>
-                  ))}
+                  {l.matches.map((x, k) => <div key={k}>{clock(x.timestamp)} {x.text}</div>)}
                 </div>
               )}
             </div>

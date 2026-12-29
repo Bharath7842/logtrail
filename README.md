@@ -50,11 +50,12 @@ again on your machine and press **Refresh pods**.
 
 1. Open **Projects**, press **New project**, give it a name and pick the cluster.
 2. Press **Get pods**. Every pod of the cluster is listed; remove the ones you don't need and drag the rest into order.
-3. Give each pod a **script**: the sentence shown after a search, like `Port request @portid received`.
-   Any `@word` becomes the ID you searched. An empty script shows the log line.
+3. Each row is a **step**. **Line has** picks the log line for the step (like `received`); leave it empty for any line
+   with the ID. The **script** is the sentence shown when the step is found, like `Port request @portid received`;
+   any `@word` becomes the ID you searched. The copy button gives a pod another step (one pod can log several steps).
    Running the **Mock test** adds a sample **MNP porting** project: search `PRT-1001` (completed) or `PRT-1002`
    (rejected by the donor operator).
-4. **Save project**. Every search in the project then shows one line per pod, in your order. To change it, edit and save again;
+4. **Save project**. Every search in the project then shows one row per step, in your order; open a row to see its log lines. To change it, edit and save again;
    **Get pods** adds new pods at the end.
 
 ## Flows: teach it your own hops

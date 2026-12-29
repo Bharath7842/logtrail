@@ -1,5 +1,6 @@
-//! A project is a cluster, the pods to search in a chosen order, and one sentence per pod
-//! that says what a found line means, like "User sent @user request for @id".
+//! A project is a cluster and a list of steps in a chosen order. A step is a pod, an optional text the
+//! line must have ("received"), and a sentence shown when such a line has the searched ID,
+//! like "Port request @portid received". One pod can have several steps.
 use crate::search::types::SourceResult;
 use crate::storage::database::{Db, now_text, parse_id};
 use chrono::{DateTime, Utc};
@@ -16,6 +17,9 @@ pub struct ProjectPod {
     pub name: String,
     #[serde(default)]
     pub script: String,
+    /// Only lines that also have this text (any case) count for the step. Empty means every line with the ID.
+    #[serde(default)]
+    pub line_has: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -28,11 +32,23 @@ pub struct Project {
     pub pods: Vec<ProjectPod>,
 }
 
-/// One pod of a project after a search.
+/// A log line that a step found.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StepMatch {
+    pub timestamp: Option<DateTime<Utc>>,
+    pub text: String,
+}
+
+/// One step of a project after a search.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectLine {
     pub name: String,
     pub workload: String,
+    #[serde(default)]
+    pub line_has: String,
+    /// The step's lines, earliest first (up to 200).
+    #[serde(default)]
+    pub matches: Vec<StepMatch>,
     pub found: bool,
     pub error: bool,
     pub text: String,
@@ -46,18 +62,25 @@ impl Project {
     pub fn check(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.name.trim().is_empty(), "Give the project a name");
         anyhow::ensure!(!self.pods.is_empty(), "Keep at least one pod");
-        anyhow::ensure!(self.pods.len() <= 300, "A project can have up to 300 pods");
+        anyhow::ensure!(self.pods.len() <= 300, "A project can have up to 300 steps");
         anyhow::ensure!(
             self.pods
                 .iter()
-                .all(|p| !p.workload.is_empty() && p.script.len() <= 1000 && p.name.len() <= 200),
+                .all(|p| !p.workload.is_empty() && p.script.len() <= 1000 && p.name.len() <= 200 && p.line_has.len() <= 200),
             "A script can be up to 1000 characters"
         );
         Ok(())
     }
 
+    /// Each pod once, in the order it first appears.
     pub fn workloads(&self) -> Vec<String> {
-        self.pods.iter().map(|p| p.workload.clone()).collect()
+        let mut out: Vec<String> = Vec::new();
+        for p in &self.pods {
+            if !out.contains(&p.workload) {
+                out.push(p.workload.clone());
+            }
+        }
+        out
     }
 }
 
@@ -76,7 +99,7 @@ pub fn render(script: &str, line: &str, searched: &str) -> String {
     PLACEHOLDER.replace_all(script, regex::NoExpand(searched)).into_owned()
 }
 
-/// One sentence per project pod, in the project's order, from the first matching line of that pod.
+/// One row per step, in the project's order, from the lines of its pod that have the ID and its text.
 pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
     project
         .pods
@@ -87,6 +110,7 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
                 .enumerate()
                 .filter(|(_, s)| s.info.workload == p.workload)
                 .flat_map(|(i, s)| s.blocks.iter().flatten().filter(|l| l.is_match).map(move |l| (i, l)))
+                .filter(|(_, l)| has(&l.original, &p.line_has))
                 .collect();
             found.sort_by_key(|(_, l)| (l.timestamp.is_none(), l.timestamp));
             let name = if p.name.trim().is_empty() { short_name(&p.workload) } else { p.name.clone() };
@@ -96,6 +120,15 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
                     ProjectLine {
                         name,
                         workload: p.workload.clone(),
+                        line_has: p.line_has.clone(),
+                        matches: found
+                            .iter()
+                            .take(200)
+                            .map(|(_, l)| StepMatch {
+                                timestamp: l.timestamp,
+                                text: l.display.clone(),
+                            })
+                            .collect(),
                         found: true,
                         error: found.iter().any(|(_, l)| l.detections.iter().any(|d| d.severity != "low")),
                         text: render(&p.script, &l.display, &searched),
@@ -107,6 +140,8 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
                 None => ProjectLine {
                     name,
                     workload: p.workload.clone(),
+                    line_has: p.line_has.clone(),
+                    matches: Vec::new(),
                     found: false,
                     error: false,
                     text: String::new(),
@@ -117,6 +152,11 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
             }
         })
         .collect()
+}
+
+fn has(line: &str, text: &str) -> bool {
+    let text = text.trim();
+    text.is_empty() || line.to_lowercase().contains(&text.to_lowercase())
 }
 
 pub async fn all(db: &Db) -> anyhow::Result<Vec<Project>> {
@@ -194,25 +234,35 @@ mod tests {
                     workload: "mnp/Deployment/intake".into(),
                     name: "Intake".into(),
                     script: "Request @id received".into(),
+                    ..Default::default()
                 },
                 ProjectPod {
                     workload: "mnp/Deployment/network".into(),
-                    name: String::new(),
-                    script: String::new(),
+                    ..Default::default()
                 },
                 ProjectPod {
                     workload: "mnp/Deployment/donor".into(),
                     name: "Donor".into(),
-                    script: "Donor answered @portid".into(),
+                    script: "Donor approved @portid".into(),
+                    line_has: "ACCEPT".into(),
+                },
+                ProjectPod {
+                    workload: "mnp/Deployment/donor".into(),
+                    name: "Donor".into(),
+                    script: "Donor rejected @portid".into(),
+                    line_has: "reject".into(),
                 },
             ],
             ..Default::default()
         };
         let donor = source("mnp/Deployment/donor", "PRT-1 answer=ACCEPT", 500);
         let out = lines(&project, &[donor, source("mnp/Deployment/intake", "got PRT-1 user=1001", 0)]);
-        assert_eq!(out.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Intake", "network", "Donor"]);
+        assert_eq!(out.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Intake", "network", "Donor", "Donor"]);
         assert_eq!(out[0].text, "Request PRT-1 received");
         assert!(!out[1].found);
-        assert_eq!(out[2].text, "Donor answered PRT-1");
+        assert_eq!(out[2].text, "Donor approved PRT-1");
+        assert_eq!(out[2].matches.len(), 1);
+        assert!(!out[3].found, "no line has \"reject\"");
+        assert_eq!(project.workloads().len(), 3);
     }
 }

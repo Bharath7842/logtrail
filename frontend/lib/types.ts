@@ -25,9 +25,9 @@ export type Results = {
   trace?: Trace;
   project?: { id: string; name: string; lines: ProjectLine[] };
 };
-export type ProjectPod = { workload: string; name: string; script: string };
+export type ProjectPod = { workload: string; name: string; script: string; line_has: string };
 export type Project = { id?: string; name: string; cluster_id: string; pods: ProjectPod[] };
-export type ProjectLine = { name: string; workload: string; found: boolean; error: boolean; text: string; timestamp: string | null; count: number; source: number | null };
+export type ProjectLine = { name: string; workload: string; line_has: string; matches: { timestamp: string | null; text: string }[]; found: boolean; error: boolean; text: string; timestamp: string | null; count: number; source: number | null };
 export type TraceRow = { timestamp: string | null; code: string; hop: string; service: string; outcome: string; error: boolean; source: number; line_no: number };
 export type Trace = { flow: string; status: string; level: string; notes: { level: string; text: string }[]; rows: TraceRow[]; missing: string[] };
 export type Flow = {

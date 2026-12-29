@@ -34,17 +34,30 @@ const PODS: &[(&str, &str, &str, &str, &[&str], &str, i32)] = &[
     ("mnp", "mnp-network-4f7c3a-m1n6b", "mnp-network", "4f7c3a", &["app"], "node-c", 0),
 ];
 
-/// The sample MNP project: the five porting pods in the order a porting moves, with a script each.
-pub const MNP_PROJECT: &[(&str, &str, &str)] = &[
-    ("mnp/Deployment/mnp-intake", "Intake", "Port request @portid received"),
-    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "Donor operator checked @portid"),
-    ("mnp/Deployment/mnp-clearinghouse", "Clearing house", "Clearing house forwarded @portid"),
+/// The sample MNP project: the steps of a porting in order, as (pod, name, line has, script).
+pub const MNP_PROJECT: &[(&str, &str, &str, &str)] = &[
+    ("mnp/Deployment/mnp-intake", "Intake", "received", "Port request @portid received"),
+    (
+        "mnp/Deployment/mnp-donor-operator",
+        "Donor operator",
+        "UPC issued",
+        "Donor issued UPC for @portid",
+    ),
+    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "approved", "Donor approved @portid"),
+    ("mnp/Deployment/mnp-donor-operator", "Donor operator", "rejected", "Donor rejected @portid"),
+    (
+        "mnp/Deployment/mnp-clearinghouse",
+        "Clearing house",
+        "window set",
+        "Port window set for @portid",
+    ),
     (
         "mnp/Deployment/mnp-recipient-operator",
         "Recipient operator",
-        "Recipient operator handled @portid",
+        "finished",
+        "Porting completed for @portid",
     ),
-    ("mnp/Deployment/mnp-network", "Network", "Number routing updated for @portid"),
+    ("mnp/Deployment/mnp-network", "Network", "routing updated", "Number routing updated for @portid"),
 ];
 
 /// (seconds ago, text)
