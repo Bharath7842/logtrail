@@ -2,7 +2,7 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronRight, CopyPlus, FileDown, FileUp, GripVertical, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
+import { ChevronRight, CopyPlus, FileDown, FileUp, GripVertical, Pencil, Plus, RefreshCw, Search, Server as ServerIcon, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { createPortal } from "react-dom";
@@ -11,11 +11,13 @@ import { ResultsView } from "@/components/results";
 import { Badge, Button, Card, CardTitle, CheckRow, Input, Label, Notice, Select, Table, Td, Textarea, Th } from "@/components/ui";
 import { api } from "@/lib/api";
 import { runSearch } from "@/lib/search";
-import { importSteps, skillMarkdown } from "@/lib/steps";
-import type { Cluster, Pod, Progress, Project, ProjectPod, Results } from "@/lib/types";
+import { importSteps, serverStep, skillMarkdown, stepLabel } from "@/lib/steps";
+import type { Cluster, Pod, Progress, Project, ProjectPod, Results, Server } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-const short = (workload: string) => workload.split("/").pop() || workload;
+const short = (workload: string) => stepLabel(workload);
+/** The source a step reads: a pod, or a server's log files. */
+const LabelContext = React.createContext<(w: string) => string>(short);
 const COLUMNS = "grid-cols-[auto_1.5rem_minmax(8rem,1fr)_minmax(7rem,0.8fr)_minmax(12rem,2fr)_auto_auto]";
 /** A step while it is edited; the key lets one pod have several steps. */
 type Step = ProjectPod & { key: string };
@@ -35,17 +37,23 @@ function span(lines: { timestamp: string | null }[]): string {
 
 function PodRow({ pod, n, change, copy, remove }: { pod: Step; n: number; change: (p: Partial<ProjectPod>) => void; copy: () => void; remove: () => void }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pod.key });
+  const label = React.useContext(LabelContext);
+  const server = !!serverStep(pod.workload);
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} data-testid="project-pod"
       className={cn("grid items-center gap-2 rounded-lg border bg-background p-2", COLUMNS, isDragging && "relative z-10 shadow-lg")}>
-      <button {...attributes} {...listeners} aria-label={`Move ${short(pod.workload)}`} className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing">
+      <button {...attributes} {...listeners} aria-label={`Move ${label(pod.workload)}`} className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing">
         <GripVertical className="size-4" />
       </button>
       <span className="text-sm font-semibold">{n}</span>
-      <Input aria-label="Pod name" title={pod.workload} placeholder={short(pod.workload)} value={pod.name} onChange={(e) => change({ name: e.target.value })} />
+      <div className="relative min-w-0">
+        {server && <ServerIcon className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />}
+        <Input aria-label={server ? "Log files name" : "Pod name"} title={server ? `Log files: ${label(pod.workload)}` : pod.workload} placeholder={label(pod.workload)} value={pod.name}
+          className={cn(server && "pl-7")} onChange={(e) => change({ name: e.target.value })} />
+      </div>
       <Input aria-label="Line has" placeholder="any line" value={pod.line_has} onChange={(e) => change({ line_has: e.target.value })} />
       <Input aria-label="Script" placeholder="Request @id received" value={pod.script} onChange={(e) => change({ script: e.target.value })} />
-      <Button variant="ghost" size="icon" aria-label={`Add a step for ${short(pod.workload)}`} title="Add another step for this pod" onClick={copy}><CopyPlus /></Button>
+      <Button variant="ghost" size="icon" aria-label={`Add a step for ${label(pod.workload)}`} title={server ? "Add another step for these log files" : "Add another step for this pod"} onClick={copy}><CopyPlus /></Button>
       <Button variant="ghost" size="icon" aria-label={`Remove step ${n}`} onClick={remove}><X /></Button>
     </div>
   );
@@ -60,12 +68,12 @@ const EXAMPLE = `{
 const ROW_BADGE = { ok: "success", tidied: "default", skipped: "danger", duplicate: "muted" } as const;
 
 /** Paste or upload a logtrail-steps.json; it is checked as it changes, and only valid steps can be imported. */
-function ImportDialog({ workloads, current, onImport, onClose }: { workloads: () => Promise<string[]>; current: number; onImport: (steps: ProjectPod[], note: string) => void; onClose: () => void }) {
+function ImportDialog({ workloads, labels, current, onImport, onClose }: { workloads: () => Promise<string[]>; labels: Record<string, string>; current: number; onImport: (steps: ProjectPod[], note: string) => void; onClose: () => void }) {
   const [text, setText] = React.useState("");
   const [known, setKnown] = React.useState<string[] | null>(null);
   const [loadError, setLoadError] = React.useState("");
   const file = React.useRef<HTMLInputElement>(null);
-  React.useEffect(() => { workloads().then(setKnown).catch((e) => setLoadError(`Could not read the cluster's pods: ${e.message}`)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  React.useEffect(() => { workloads().then(setKnown).catch((e) => setLoadError(`Could not read the pods: ${e.message}`)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const check = React.useMemo(() => {
     if (!text.trim() || !known) return null;
@@ -76,11 +84,11 @@ function ImportDialog({ workloads, current, onImport, onClose }: { workloads: ()
       return { error: `This is not valid JSON: ${e.message}` };
     }
     try {
-      return { result: importSteps(json, known) };
+      return { result: importSteps(json, known, labels) };
     } catch (e: any) {
       return { error: e.message as string };
     }
-  }, [text, known]);
+  }, [text, known, labels]);
   const result = check && "result" in check ? check.result : null;
   const ready = result?.steps.length ?? 0;
 
@@ -99,13 +107,13 @@ function ImportDialog({ workloads, current, onImport, onClose }: { workloads: ()
           <CardTitle className="mb-0 flex-1">Import steps from JSON</CardTitle>
           <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X /></Button>
         </div>
-        <p className="mb-3 text-sm text-muted-foreground">Paste the <b>logtrail-steps.json</b> that the skill wrote, or upload the file. It is checked as you go, and pod names are matched to this cluster's pods.</p>
+        <p className="mb-3 text-sm text-muted-foreground">Paste the <b>logtrail-steps.json</b> that the skill wrote, or upload the file. It is checked as you go, and pod names are matched to this cluster's pods. Server log files go by their name, like <b>orders-vm:/var/log/order-service/*.log</b>.</p>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => file.current?.click()}><FileUp /> Upload file</Button>
           <input ref={file} type="file" accept=".json,application/json" className="hidden" data-testid="import-file"
             onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) setText(await f.text()); }} />
           {text && <Button size="sm" variant="ghost" onClick={() => setText("")}>Clear</Button>}
-          <span className="ml-auto text-xs text-muted-foreground">{known ? `${known.length} pods in this cluster` : loadError ? "" : "Reading the cluster's pods…"}</span>
+          <span className="ml-auto text-xs text-muted-foreground">{known ? `${known.length} pods and log folders` : loadError ? "" : "Reading the pods…"}</span>
         </div>
         <Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={EXAMPLE} spellCheck={false} className="h-48 font-mono text-xs" data-testid="import-text" />
         <Notice strong>{loadError || (check && "error" in check ? check.error : "")}</Notice>
@@ -144,6 +152,15 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
   const [message, setMessage] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [namespaces, setNamespaces] = React.useState<string[]>([]);
+  const [servers, setServers] = React.useState<Server[]>([]);
+  /** Server log folders ticked for "Get pods and log files". */
+  const [ticked, setTicked] = React.useState<string[]>([]);
+  React.useEffect(() => { api<Server[]>("/servers").then(setServers).catch(() => {}); }, []);
+  const label = React.useCallback((w: string) => stepLabel(w, servers), [servers]);
+  const folders = React.useMemo(() => servers.flatMap((s) => s.log_paths.map((path) => ({ workload: `server:${s.id}:${path}`, server: s.name, path }))), [servers]);
+  const labels = React.useMemo(() => Object.fromEntries([...folders.map((f) => f.workload), ...draft.pods.map((p) => p.workload)].filter((w) => serverStep(w)).map((w) => [w, label(w)])), [folders, draft.pods, label]);
+  /** Pod steps of another cluster or namespace go; server steps stay. */
+  const keepServerSteps = (pods: Step[]) => pods.filter((p) => serverStep(p.workload));
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   React.useEffect(() => { setDraft({ ...project, pods: project.pods.map(keyed) }); setMessage(""); }, [project]);
 
@@ -158,10 +175,15 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
   const [importing, setImporting] = React.useState(false);
 
   /** The workloads of the chosen cluster and namespace, plus any already in the list. */
-  async function workloads(): Promise<string[]> {
+  async function podWorkloads(): Promise<string[]> {
+    if (!draft.cluster_id) return [];
     const data = await api<{ pods: Pod[] }>(`/cluster/pods?cluster_id=${draft.cluster_id}`);
-    const inside = data.pods.filter((p) => !draft.namespace || p.namespace === draft.namespace).map((p) => p.workload);
-    return [...new Set([...draft.pods.map((p) => p.workload), ...inside])].sort();
+    return data.pods.filter((p) => !draft.namespace || p.namespace === draft.namespace).map((p) => p.workload);
+  }
+  /** Every pod and server log folder a step can use. */
+  async function workloads(): Promise<string[]> {
+    const inside = await podWorkloads();
+    return [...new Set([...draft.pods.map((p) => p.workload), ...inside, ...folders.map((f) => f.workload)])].sort();
   }
 
   /** The Claude Code skill for this project's pods, as a file to save. */
@@ -170,7 +192,7 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
     try {
       // The pods kept in setup, in their order; with none kept yet, every pod of the namespace.
       const kept = [...new Set(draft.pods.map((p) => p.workload))];
-      const md = kept.length ? skillMarkdown(draft.name, draft.namespace ?? "", kept, draft.pods) : skillMarkdown(draft.name, draft.namespace ?? "", await workloads());
+      const md = kept.length ? skillMarkdown(draft.name, draft.namespace ?? "", kept, draft.pods, labels) : skillMarkdown(draft.name, draft.namespace ?? "", await workloads(), [], labels);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
       a.download = "SKILL.md";
@@ -189,17 +211,17 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
     setMessage(note);
   }
 
-  /** Adds every pod of the cluster that is not in the list yet, at the end. */
+  /** Adds every pod of the cluster and every ticked log folder that is not in the list yet, at the end. */
   async function getPods() {
-    if (!draft.cluster_id) return;
+    if (!draft.cluster_id && !ticked.length) return;
     setBusy(true); setMessage("");
     try {
-      const data = await api<{ pods: Pod[] }>(`/cluster/pods?cluster_id=${draft.cluster_id}`);
       const have = new Set(draft.pods.map((p) => p.workload));
-      const inside = data.pods.filter((p) => !draft.namespace || p.namespace === draft.namespace);
-      const added = [...new Set(inside.map((p) => p.workload))].filter((w) => !have.has(w)).sort();
-      setPods([...draft.pods, ...added.map((workload) => keyed({ workload, name: "", script: "", line_has: "" }))]);
-      setMessage(added.length ? `${added.length} pod(s) added. Remove the ones you don't need.` : "No new pods.");
+      const pods = [...new Set(await podWorkloads())].filter((w) => !have.has(w)).sort();
+      const files = ticked.filter((w) => !have.has(w));
+      setPods([...draft.pods, ...[...pods, ...files].map((workload) => keyed({ workload, name: "", script: "", line_has: "" }))]);
+      const said = [pods.length && `${pods.length} pod(s)`, files.length && `${files.length} log folder(s)`].filter(Boolean).join(" and ");
+      setMessage(said ? `${said} added. Remove the ones you don't need.` : "Nothing new to add.");
     } catch (e: any) {
       setMessage(e.message);
     }
@@ -229,45 +251,60 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
   }
 
   return (
+    <LabelContext.Provider value={label}>
     <Card className="w-full max-w-5xl" role="dialog" aria-modal="true" aria-label="Project setup">
-      {importing && <ImportDialog workloads={workloads} current={draft.pods.filter((p) => p.script || p.line_has).length} onImport={applyImported} onClose={() => setImporting(false)} />}
+      {importing && <ImportDialog workloads={workloads} labels={labels} current={draft.pods.filter((p) => p.script || p.line_has).length} onImport={applyImported} onClose={() => setImporting(false)} />}
       <div className="mb-3 flex items-center">
         <CardTitle className="mb-0 flex-1">{project.id ? `Setup: ${project.name}` : "New project"}</CardTitle>
         <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X /></Button>
       </div>
-      {!clusters.length && <Notice strong>Add a cluster first, on the <Link className="underline" href="/connections/">Clusters</Link> page.</Notice>}
-      <div className="text-sm font-semibold">1. Cluster and namespace</div>
+      {!clusters.length && !servers.length && <Notice strong>Add a cluster on the <Link className="underline" href="/connections/">Clusters</Link> page, or a Linux server on the <Link className="underline" href="/servers/">Servers</Link> page, first.</Notice>}
+      <div className="text-sm font-semibold">1. Where the logs are</div>
       <div className="mt-2 flex flex-wrap items-end gap-2">
         <Label>Project name<Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="My project" /></Label>
         <Label>Cluster
-          <Select value={draft.cluster_id} onChange={(e) => setDraft({ ...draft, cluster_id: e.target.value, namespace: "", pods: [] })}>
-            {!clusters.length && <option value="">No clusters yet</option>}
+          <Select value={draft.cluster_id ?? ""} onChange={(e) => setDraft({ ...draft, cluster_id: e.target.value, namespace: "", pods: keepServerSteps(draft.pods) })}>
+            <option value="">{clusters.length ? "No cluster (server logs only)" : "No clusters yet"}</option>
             {clusters.map((c) => <option key={c.id} value={c.id}>{c.cluster_name}</option>)}
           </Select>
         </Label>
         <Label>Namespace
-          <Select value={draft.namespace ?? ""} onChange={(e) => setDraft({ ...draft, namespace: e.target.value, pods: [] })}>
+          <Select value={draft.namespace ?? ""} disabled={!draft.cluster_id} onChange={(e) => setDraft({ ...draft, namespace: e.target.value, pods: keepServerSteps(draft.pods) })}>
             <option value="">All namespaces</option>
             {namespaces.map((n) => <option key={n} value={n}>{n}</option>)}
           </Select>
         </Label>
-        <Button variant="outline" onClick={getPods} disabled={!draft.cluster_id || busy}><RefreshCw /> {busy ? "Getting pods…" : "Get pods"}</Button>
+        <Button variant="outline" onClick={getPods} disabled={(!draft.cluster_id && !ticked.length) || busy} data-testid="get-pods"><RefreshCw /> {busy ? "Getting…" : folders.length ? "Get pods and log files" : "Get pods"}</Button>
       </div>
+      {folders.length > 0 && (
+        <div className="mt-3 rounded-lg border p-2" data-testid="server-folders">
+          <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><ServerIcon className="size-3.5" /> Log folders on servers: tick the ones this request goes through</div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {folders.map((f) => (
+              <label key={f.workload} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                <input type="checkbox" className="size-4 accent-foreground" checked={ticked.includes(f.workload)}
+                  onChange={(e) => setTicked(e.target.checked ? [...ticked, f.workload] : ticked.filter((w) => w !== f.workload))} />
+                <span>{f.server}</span><span className="font-mono text-xs text-muted-foreground">{f.path}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="mt-5 flex flex-wrap items-center gap-2">
-        <span className="flex-1 text-sm font-semibold">2. Pods and steps</span>
-        <Button size="sm" variant="outline" onClick={downloadSkill} disabled={!draft.cluster_id} title="An .md file for Claude Code that writes logtrail-steps.json from your code" data-testid="download-skill"><FileDown /> Download skill</Button>
-        <Button size="sm" variant="outline" onClick={() => setImporting(true)} disabled={!draft.cluster_id} data-testid="import-json"><FileUp /> Import JSON</Button>
+        <span className="flex-1 text-sm font-semibold">2. Steps</span>
+        <Button size="sm" variant="outline" onClick={downloadSkill} disabled={!draft.cluster_id && !draft.pods.length && !folders.length} title="An .md file for Claude Code that writes logtrail-steps.json from your code" data-testid="download-skill"><FileDown /> Download skill</Button>
+        <Button size="sm" variant="outline" onClick={() => setImporting(true)} disabled={!draft.cluster_id && !folders.length} data-testid="import-json"><FileUp /> Import JSON</Button>
       </div>
       {message && <p className="mt-2 animate-rise rounded-lg bg-muted px-3 py-2 text-sm" data-testid="setup-message">{message}</p>}
       <p className="mt-1 text-xs text-muted-foreground">
-        Remove the pods you don't need and drag the rest into order. <b>Line has</b> picks the log line for a step (like <b>received</b>); leave it empty for any line with the ID.
-        The script is the sentence shown when the step is found; <b>@id</b> (or <b>@search</b>) becomes what you searched. The copy button gives a pod another step.
+        Remove the pods and log files you don't need and drag the rest into order. <b>Line has</b> picks the log line for a step (like <b>received</b>); leave it empty for any line with the ID.
+        The script is the sentence shown when the step is found; <b>@id</b> (or <b>@search</b>) becomes what you searched. The copy button gives a pod or log folder another step.
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
         <SortableContext items={draft.pods.map((p) => p.key)} strategy={verticalListSortingStrategy}>
           {draft.pods.length > 0 && (
             <div className={cn("mt-3 grid gap-2 px-2 text-xs font-medium text-muted-foreground", COLUMNS)}>
-              <span className="w-4" /><span>#</span><span>Pod</span><span>Line has</span><span>Script</span><span className="w-9" /><span className="w-9" />
+              <span className="w-4" /><span>#</span><span>Pod or log files</span><span>Line has</span><span>Script</span><span className="w-9" /><span className="w-9" />
             </div>
           )}
           <div className="mt-1 flex flex-col gap-2">
@@ -280,13 +317,14 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
           </div>
         </SortableContext>
       </DndContext>
-      {!draft.pods.length && <p className="mt-3 text-sm text-muted-foreground">Press Get pods to list the pods of the cluster.</p>}
+      {!draft.pods.length && <p className="mt-3 text-sm text-muted-foreground">{folders.length ? "Pick a cluster or tick log folders, then press Get pods and log files." : "Press Get pods to list the pods of the cluster."}</p>}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button onClick={save} disabled={!draft.name.trim() || !draft.pods.length}>Save project</Button>
         <Button variant="outline" onClick={onClose}>Cancel</Button>
         {project.id && <Button variant="ghost" onClick={remove}>Delete</Button>}
       </div>
     </Card>
+    </LabelContext.Provider>
   );
 }
 

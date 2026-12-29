@@ -6,6 +6,21 @@ import type { ProjectPod } from "./types";
 
 const short = (workload: string) => workload.split("/").pop() || workload;
 
+/** A server step's workload is "server:<server id>:<log path>". */
+export function serverStep(workload: string): { id: string; path: string } | null {
+  const m = /^server:([0-9a-f-]{36}):(.+)$/i.exec(workload);
+  return m ? { id: m[1], path: m[2] } : null;
+}
+
+/** How a step's source is named on screen and in the skill: the pod's name, or "server: log path". */
+export function stepLabel(workload: string, servers: { id: string; name: string }[] = []): string {
+  const s = serverStep(workload);
+  if (!s) return short(workload);
+  const server = servers.find((x) => x.id === s.id);
+  // Without the server's name: the folder and file pattern, like "order-service/*.log".
+  return server ? `${server.name}:${s.path}` : s.path.split("/").slice(-2).join("/");
+}
+
 /** A pod's name without namespace, kind or the hash and suffix Kubernetes adds: "ns/Deployment/order-svc-7d9f8b6c5-xk2lp" is "order-svc". */
 export function podKey(name: string): string {
   return short(name.trim().toLowerCase())
@@ -14,11 +29,16 @@ export function podKey(name: string): string {
     .replace(/-\d+$/, "");
 }
 
-/** The workload a name from the file means: the same workload, the same pod name, or the one pod name it contains (or that contains it). */
-export function matchPod(name: string, workloads: string[]): string | null {
+/** The workload a name from the file means: the same workload, the same pod name, or the one pod name it contains (or that contains it).
+ *  A server's log files go by their label, "server name:log path", and match only that label. */
+export function matchPod(name: string, workloads: string[], labels: Record<string, string> = {}): string | null {
   const raw = name.trim();
   if (!raw) return null;
   if (workloads.includes(raw)) return raw;
+  const byLabel = workloads.filter((w) => labels[w] && labels[w].toLowerCase() === raw.toLowerCase().replace(/\s*:\s*/, ":"));
+  if (byLabel.length === 1) return byLabel[0];
+  if (raw.includes(":") && raw.includes("/")) return null;
+  workloads = workloads.filter((w) => !serverStep(w));
   const key = podKey(raw);
   const exact = workloads.filter((w) => podKey(w) === key);
   if (exact.length === 1) return exact[0];
@@ -57,7 +77,8 @@ export type Row = { pod: string; matched: string | null; line_has: string; scrip
 export type Imported = { steps: ProjectPod[]; skipped: string[]; fixed: number; rows: Row[] };
 
 /** Turns the JSON (an object with "steps", or a bare list) into steps for the pods that exist. */
-export function importSteps(input: unknown, workloads: string[]): Imported {
+export function importSteps(input: unknown, workloads: string[], labels: Record<string, string> = {}): Imported {
+  const name = (w: string) => labels[w] ?? short(w);
   const list = Array.isArray(input) ? input : input && typeof input === "object" ? (input as Record<string, unknown>).steps : null;
   if (!Array.isArray(list)) throw new Error('The file has no list of steps. Expected {"steps": [...]}.');
   const rows = list
@@ -74,11 +95,11 @@ export function importSteps(input: unknown, workloads: string[]): Imported {
   let fixed = 0;
   for (const { item } of rows) {
     const pod = pick(item, ["pod", "workload", "service", "deployment", "app", "podname"]);
-    const workload = matchPod(pod, workloads);
+    const workload = matchPod(pod, workloads, labels);
     if (!workload) {
       skipped.push(pod || "(no pod name)");
       rows_.push({ pod, matched: null, line_has: pick(item, ["linehas", "line", "contains", "match", "keyword", "pattern", "event"]), script: pick(item, ["script", "sentence", "message", "text", "description"]), status: "skipped",
-        notes: [pod ? (workloads.some((w) => podKey(w).includes(podKey(pod)) || podKey(pod).includes(podKey(w))) ? "fits more than one pod" : "no such pod in this cluster") : "no pod name"] });
+        notes: [pod ? (pod.includes(":") && pod.includes("/") ? "no such server log path" : workloads.some((w) => !serverStep(w) && (podKey(w).includes(podKey(pod)) || podKey(pod).includes(podKey(w)))) ? "fits more than one pod" : "no such pod in this cluster") : "no pod name"] });
       continue;
     }
     const rawScript = pick(item, ["script", "sentence", "message", "text", "description"]);
@@ -86,7 +107,7 @@ export function importSteps(input: unknown, workloads: string[]): Imported {
     const script = fixScript(rawScript);
     const line_has = fixLineHas(rawLine);
     const notes: string[] = [];
-    if (short(workload) !== pod.trim() && workload !== pod.trim()) notes.push(`pod matched to ${short(workload)}`);
+    if (name(workload).toLowerCase() !== pod.trim().toLowerCase() && workload !== pod.trim()) notes.push(`pod matched to ${name(workload)}`);
     if (script !== rawScript.trim()) notes.push("placeholder changed to @id");
     if (line_has !== rawLine.trim()) notes.push(line_has ? "Line has tidied" : "any line");
     if (!script) notes.push(`no script: shows "Reached" and the step`);
@@ -95,34 +116,40 @@ export function importSteps(input: unknown, workloads: string[]): Imported {
     if (tidied) fixed++;
     const key = `${workload}\u0000${line_has.toLowerCase()}\u0000${script}`;
     if (seen.has(key)) {
-      rows_.push({ pod, matched: short(workload), line_has, script, status: "duplicate", notes: ["same as an earlier step"] });
+      rows_.push({ pod, matched: name(workload), line_has, script, status: "duplicate", notes: ["same as an earlier step"] });
       continue;
     }
     seen.add(key);
-    rows_.push({ pod, matched: short(workload), line_has, script, status: tidied ? "tidied" : "ok", notes });
+    rows_.push({ pod, matched: name(workload), line_has, script, status: tidied ? "tidied" : "ok", notes });
     steps.push({ workload, name: pick(item, ["name", "label", "title", "step_name", "stepname"]).trim(), line_has, script });
   }
   return { steps: steps.slice(0, 100), skipped, fixed, rows: rows_ };
 }
 
 /** The skill (or prompt) for Claude Code: what logtrail needs and how to find it in the code. */
-export function skillMarkdown(project: string, namespace: string, workloads: string[], current: ProjectPod[] = []): string {
+export function skillMarkdown(project: string, namespace: string, workloads: string[], current: ProjectPod[] = [], labels: Record<string, string> = {}): string {
   const ordered = current.length > 0;
-  const pods = workloads.map((w, i) => `${ordered ? `${i + 1}.` : "-"} \`${short(w)}\`${w !== short(w) ? ` (${w})` : ""}`).join("\n") || "- (press Get pods in logtrail first, then download again)";
+  const name = (w: string) => labels[w] ?? short(w);
+  const pods = workloads
+    .map((w, i) => {
+      const about = serverStep(w) ? " (log files on a Linux server; the service is named by the folder or file)" : w !== short(w) ? ` (${w})` : "";
+      return `${ordered ? `${i + 1}.` : "-"} \`${name(w)}\`${about}`;
+    })
+    .join("\n") || "- (press Get pods and log files in logtrail first, then download again)";
   const set = current.filter((p) => p.line_has || p.script);
   const known = set.length
-    ? `\n\n## Steps already set in logtrail\n\nKeep these if the code agrees, correct them if it doesn't, and add the steps that are missing:\n\n${set.map((p) => `- \`${short(p.workload)}\`: line has \`${p.line_has || "(any line)"}\`, script "${p.script}"`).join("\n")}`
+    ? `\n\n## Steps already set in logtrail\n\nKeep these if the code agrees, correct them if it doesn't, and add the steps that are missing:\n\n${set.map((p) => `- \`${name(p.workload)}\`: line has \`${p.line_has || "(any line)"}\`, script "${p.script}"`).join("\n")}`
     : "";
   const order = ordered
     ? "These are the only pods to use, listed in the order a request goes through them. Keep that order. A pod can have another step later on, when the request comes back to it.\n\n"
     : "";
-  const name = project.trim() || "my project";
+  const title = project.trim() || "my project";
   return `---
 name: logtrail-steps
 description: Finds the log line that marks each step of a request in this code base and writes logtrail-steps.json, which logtrail's project setup imports with "Import JSON". Use it when asked for logtrail steps or a logtrail project file.
 ---
 
-# logtrail steps for "${name}"
+# logtrail steps for "${title}"
 
 logtrail follows one ID (a transaction, request or order ID) through the pods below${namespace ? ` in namespace \`${namespace}\`` : ""}, and shows one row per step. Each step needs:
 
@@ -147,9 +174,9 @@ ${order}${pods}${known}
 \`\`\`json
 {
   "version": 1,
-  "project": "${name.replace(/"/g, '\\"')}",
+  "project": "${title.replace(/"/g, '\\"')}",
   "steps": [
-    { "pod": "${workloads[0] ? short(workloads[0]) : "api-gateway"}", "line_has": "REQUEST_RECEIVED", "script": "Request @id received", "name": "Received" }
+    { "pod": "${workloads[0] ? name(workloads[0]).replace(/"/g, '\\"') : "api-gateway"}", "line_has": "REQUEST_RECEIVED", "script": "Request @id received", "name": "Received" }
   ]
 }
 \`\`\`

@@ -25,7 +25,7 @@ function Screen() {
       {projects && !projects.length && (
         <Card data-testid="no-projects">
           <CardTitle>Create a project to start tracing</CardTitle>
-          <p className="mb-3 text-sm text-muted-foreground">A project names the cluster, the namespace, the pods in order and a script for each step. Set it up once, then trace any ID here.</p>
+          <p className="mb-3 text-sm text-muted-foreground">A project names the pods or server log files a request goes through, in order, with a script for each step. Set it up once, then trace any ID here.</p>
           <Button asChild><Link href="/projects/?new=1"><Plus /> New project</Link></Button>
         </Card>
       )}

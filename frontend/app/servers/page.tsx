@@ -1,92 +1,165 @@
 "use client";
 import * as React from "react";
 import { Shell, useUser } from "@/components/shell";
-import { Button, Card, CardTitle, Input, Label, Notice, Select, Textarea } from "@/components/ui";
+import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select, Table, Td, Textarea, Th } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { Server } from "@/lib/types";
 
+type Checks = { name: string; ok: boolean; message: string }[];
+type Tried = { connected: boolean; checks: Checks; files: string[] };
+
+function CheckList({ tried }: { tried: Tried }) {
+  return (
+    <div className="space-y-2 text-sm" data-testid="checks">
+      <ul className="space-y-2">
+        {tried.checks.map((c) => (
+          <li key={c.name} className="flex flex-wrap items-center gap-2"><Badge variant={c.ok ? "success" : "danger"}>{c.ok ? "OK" : "Failed"}</Badge>{c.name}<span className="break-all text-muted-foreground">{c.message}</span></li>
+        ))}
+      </ul>
+      {tried.files.length > 0 && (
+        <details className="rounded-md border p-2 text-xs">
+          <summary className="cursor-pointer font-medium">Files found ({tried.files.length})</summary>
+          <pre className="mt-2 max-h-40 overflow-auto font-mono text-[11px] leading-4 break-all whitespace-pre-wrap">{tried.files.join("\n")}</pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
+const SETUP = `# On your computer: a key without a passphrase, just for logtrail
+ssh-keygen -t ed25519 -N "" -f logtrail_key -C logtrail
+# logtrail_key is the private key to paste here.
+
+# On the server, once: a user that can read the log folders
+sudo useradd -m logtrail
+sudo usermod -aG adm logtrail        # adm can read /var/log on most systems
+sudo -u logtrail mkdir -p -m 700 ~logtrail/.ssh
+# Put the public key (logtrail_key.pub) on the server:
+echo "ssh-ed25519 AAAA… logtrail" | sudo -u logtrail tee -a ~logtrail/.ssh/authorized_keys`;
+
 function Screen() {
-  const admin = useUser().role === "admin";
-  const [servers, setServers] = React.useState<Server[]>([]);
+  const user = useUser();
+  const admin = user.role === "admin";
+  const [servers, setServers] = React.useState<(Server & { mine?: boolean })[]>([]);
   const [kind, setKind] = React.useState("ssh");
-  const [tests, setTests] = React.useState<Record<string, string>>({});
+  const [tried, setTried] = React.useState<Tried | null>(null);
+  const [tests, setTests] = React.useState<{ name: string; tried: Tried } | null>(null);
+  const [busy, setBusy] = React.useState("");
+  const [message, setMessage] = React.useState("");
   const [error, setError] = React.useState("");
   const reload = React.useCallback(() => { api<Server[]>("/servers").then(setServers).catch((e) => setError(e.message)); }, []);
   React.useEffect(reload, [reload]);
 
-  async function add(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const d = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    setError("");
+  async function act(label: string, work: () => Promise<string>) {
+    setBusy(label); setError(""); setMessage("");
     try {
-      await api("/servers", "POST", { ...d, kind, port: d.port ? Number(d.port) : null, log_paths: d.log_paths.split("\n") });
-      form.reset();
+      setMessage(await work());
       reload();
-    } catch (err: any) {
-      setError(err.message);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy("");
     }
   }
 
-  async function test(id: string) {
-    setTests((t) => ({ ...t, [id]: "Connecting…" }));
-    try {
-      const r = await api<{ files: string[]; warnings: string[] }>(`/servers/${id}/test`, "POST");
-      setTests((t) => ({ ...t, [id]: [`${r.files.length} file(s) found`, ...r.files, ...r.warnings].join("\n") }));
-    } catch (e: any) {
-      setTests((t) => ({ ...t, [id]: e.message }));
-    }
+  function connect(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const d = Object.fromEntries(new FormData(form)) as Record<string, string>;
+    const body = { ...d, kind, port: d.port ? Number(d.port) : 22, log_paths: (d.log_paths || "").split("\n") };
+    setTried(null);
+    // Checked first; saved only when every check passes.
+    act("connect", async () => {
+      const t = await api<Tried>("/servers/try", "POST", body);
+      setTried(t);
+      if (!t.connected) return "Not saved. Fix the failed check below and press Connect again.";
+      await api("/servers", "POST", body);
+      form.reset();
+      return `Connected and saved as "${d.name}". You can now add its log files to a project.`;
+    });
   }
 
   return (
     <>
       <Notice strong>{error}</Notice>
-      <div className={admin ? "grid gap-5 xl:grid-cols-[minmax(0,26rem)_1fr]" : ""}>
-        {admin && (
-          <Card>
-            <CardTitle>Add a server</CardTitle>
-            <form onSubmit={add} className="flex flex-col gap-3">
-              <Label>Name<Input name="name" required placeholder="Billing server" /></Label>
-              <Label>How to read it
-                <Select value={kind} onChange={(e) => setKind(e.target.value)}>
-                  <option value="ssh">Over SSH (any Linux or Unix server)</option>
-                  <option value="local">Files on the machine running logtrail</option>
+      <Notice>{message}</Notice>
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,26rem)_1fr]">
+        <Card>
+          <CardTitle>Add a server</CardTitle>
+          <form onSubmit={connect} className="flex flex-col gap-3" key={kind}>
+            <p className="text-sm">Any Linux server you can reach with SSH. logtrail searches the log files on the server and brings back only the lines with the ID.</p>
+            {admin && (
+              <Label>Where the logs are
+                <Select value={kind} onChange={(e) => { setKind(e.target.value); setTried(null); }}>
+                  <option value="ssh">On a Linux server, over SSH</option>
+                  <option value="local">On the machine running logtrail</option>
                 </Select>
               </Label>
-              {kind === "ssh" && (
-                <>
-                  <div className="grid grid-cols-[1fr_6rem] gap-2">
-                    <Label>Host<Input name="host" required placeholder="10.0.0.12" /></Label>
-                    <Label>Port<Input name="port" type="number" defaultValue={22} /></Label>
-                  </div>
-                  <Label>User name<Input name="username" required autoComplete="off" /></Label>
-                  <Label>Private key (no passphrase)<Textarea name="private_key" className="font-mono text-xs" spellCheck={false} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" /></Label>
-                  <Label>Or a key file path where logtrail runs<Input name="key_path" placeholder="/keys/id_ed25519" /></Label>
-                </>
-              )}
-              <Label>Log paths, one per line<Textarea name="log_paths" required placeholder={"/var/log/app/*.log\n/opt/service/logs"} /></Label>
-              <Label>Time zone of times with no zone<Input name="utc_offset" defaultValue="+05:30" /></Label>
-              <p className="text-xs text-muted-foreground">Folders are read three levels deep. .gz files are unpacked. A read-only account is enough.</p>
-              <Button type="submit">Add server</Button>
-            </form>
-          </Card>
-        )}
-        <div className="flex min-w-0 flex-col gap-4">
-          {servers.map((s) => (
-            <Card key={s.id}>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 flex-1">
-                  <CardTitle className="mb-0">{s.name}</CardTitle>
-                  <p className="text-xs break-all text-muted-foreground">{s.kind === "ssh" ? `${s.username}@${s.host}:${s.port}` : "this machine"} · {s.log_paths.join(", ")} · UTC{s.utc_offset}</p>
+            )}
+            <Label>Name<Input name="name" required placeholder="Orders VM" /></Label>
+            {kind === "ssh" && (
+              <>
+                <div className="grid grid-cols-[1fr_6rem] gap-2">
+                  <Label>Host<Input name="host" required placeholder="10.0.0.12" /></Label>
+                  <Label>Port<Input name="port" type="number" defaultValue={22} /></Label>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => test(s.id)}>Test and list files</Button>
-                {admin && <Button variant="ghost" size="sm" onClick={async () => { if (confirm(`Delete ${s.name}?`)) { await api(`/servers/${s.id}`, "DELETE"); reload(); } }}>Delete</Button>}
-              </div>
-              {tests[s.id] && <pre className="mt-3 max-h-48 overflow-auto rounded-md border p-3 text-xs whitespace-pre-wrap break-all">{tests[s.id]}</pre>}
-            </Card>
-          ))}
-          {!servers.length && <Notice>No servers yet.</Notice>}
-        </div>
+                <Label>User<Input name="username" required autoComplete="off" placeholder="logtrail" /></Label>
+                <Label>Private key
+                  <Textarea name="private_key" required={!admin} className="font-mono text-xs" spellCheck={false} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" />
+                  <span className="text-xs font-normal text-muted-foreground">A key without a passphrase. It is stored encrypted.</span>
+                </Label>
+                {admin && <Label>Or a key file on the machine running logtrail<Input name="key_path" placeholder="/keys/id_ed25519" /></Label>}
+              </>
+            )}
+            <Label>Log folders, one per line
+              <Textarea name="log_paths" required className="font-mono text-xs" spellCheck={false} placeholder={"/var/log/order-service/*.log\n/opt/payment/logs"} />
+              <span className="text-xs font-normal text-muted-foreground">A folder, or a folder with a file pattern. .gz files are searched too.</span>
+            </Label>
+            <Label>Time zone of the log times<Input name="utc_offset" defaultValue="+05:30" placeholder="+05:30" />
+              <span className="text-xs font-normal text-muted-foreground">Used for log times written without a zone.</span>
+            </Label>
+            {kind === "ssh" && (
+              <details className="rounded-md border p-2 text-xs">
+                <summary className="cursor-pointer font-medium">How to set up a user and key</summary>
+                <p className="mt-2">logtrail only reads: it lists files and runs grep in these folders, nothing else. The server&apos;s host key is remembered on the first connect, and a changed key is refused.</p>
+                <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[11px] leading-4">{SETUP}</pre>
+                <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigator.clipboard?.writeText(SETUP)}>Copy commands</Button>
+              </details>
+            )}
+            <Button type="submit" disabled={busy === "connect"}>{busy === "connect" ? "Checking…" : "Connect"}</Button>
+            {tried && <CheckList tried={tried} />}
+          </form>
+        </Card>
+        <Card className="min-w-0">
+          <CardTitle>Servers</CardTitle>
+          <Table>
+            <thead><tr><Th>Name</Th><Th>Address</Th><Th>Log folders</Th><Th /></tr></thead>
+            <tbody>
+              {servers.map((s) => (
+                <tr key={s.id}>
+                  <Td>{s.name}</Td>
+                  <Td className="text-xs break-all">{s.kind === "ssh" ? `${s.username}@${s.host}:${s.port}` : "this machine"}</Td>
+                  <Td className="max-w-72 font-mono text-xs break-all whitespace-pre-line">{s.log_paths.join("\n")}</Td>
+                  <Td className="text-right whitespace-nowrap">
+                    <Button size="sm" variant="outline" disabled={busy === s.id} onClick={() => act(s.id, async () => {
+                      const t = await api<Tried>(`/servers/${s.id}/test`, "POST");
+                      setTests({ name: s.name, tried: t });
+                      return t.connected ? `${s.name} is connected.` : `${s.name} is not connected. See the checks below.`;
+                    })}>{busy === s.id ? "Checking…" : "Test"}</Button>
+                    {(admin || s.mine) && <Button size="sm" variant="ghost" onClick={() => confirm(`Delete ${s.name}? Projects that use its log files stop finding them.`) && act("delete", async () => { await api(`/servers/${s.id}`, "DELETE"); return "Deleted."; })}>Delete</Button>}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+          {!servers.length && <p className="mt-2 text-sm text-muted-foreground">No server added yet.</p>}
+          {tests && (
+            <div className="mt-3 border-t pt-3">
+              <p className="mb-2 text-sm font-medium">Checks for {tests.name}</p>
+              <CheckList tried={tests.tried} />
+            </div>
+          )}
+        </Card>
       </div>
     </>
   );

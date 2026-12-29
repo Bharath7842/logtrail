@@ -33,6 +33,8 @@ struct Row {
     key_encrypted: String,
     log_paths: String,
     utc_offset: String,
+    #[sqlx(default)]
+    owner_id: String,
 }
 
 impl From<Row> for Server {
@@ -48,6 +50,7 @@ impl From<Row> for Server {
             key_encrypted: STANDARD.decode(&r.key_encrypted).ok().filter(|k| !k.is_empty()),
             log_paths: serde_json::from_str(&r.log_paths).unwrap_or_default(),
             utc_offset: r.utc_offset,
+            owner_id: r.owner_id,
         }
     }
 }
@@ -78,6 +81,74 @@ pub struct Server {
     pub key_encrypted: Option<Vec<u8>>,
     pub log_paths: Vec<String>,
     pub utc_offset: String,
+    /// Who added it; '' for servers added before servers had owners (the admin's).
+    pub owner_id: String,
+}
+
+/// What a search asks the server's grep for: the searched values and how to match them.
+pub struct GrepQuery {
+    pub values: Vec<String>,
+    pub regex: bool,
+    pub ignore_case: bool,
+    pub before: usize,
+    pub after: usize,
+}
+
+impl GrepQuery {
+    /// `text`: grep's -a, so a stray binary byte doesn't hide the lines (GNU grep; BusyBox has no -a).
+    fn args(&self, file: &str, text: bool) -> Vec<String> {
+        let mut args: Vec<String> = if text { vec!["-a".into()] } else { Vec::new() };
+        args.push(if self.regex { "-E" } else { "-F" }.into());
+        if self.ignore_case {
+            args.push("-i".into());
+        }
+        args.extend([
+            "-B".to_string(),
+            self.before.min(500).to_string(),
+            "-A".to_string(),
+            self.after.min(500).to_string(),
+        ]);
+        for v in &self.values {
+            args.extend(["-e".to_string(), v.clone()]);
+        }
+        args.extend(["--".to_string(), file.to_string()]);
+        args
+    }
+}
+
+/// One step of the connection check, in plain words.
+#[derive(serde::Serialize)]
+pub struct Check {
+    pub name: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+/// SSH's own words for the usual failures, turned into what to do about them.
+pub fn plain_ssh_error(stderr: &str) -> String {
+    let e = stderr.trim();
+    let lower = e.to_lowercase();
+    let what = if lower.contains("permission denied") {
+        "The server did not accept the key for this user. Check the user name, and that the public key is in ~/.ssh/authorized_keys on the server."
+    } else if lower.contains("could not resolve") || lower.contains("name or service not known") || lower.contains("nodename nor servname") {
+        "The host name was not found. Check the spelling, or use the IP address."
+    } else if lower.contains("connection refused") {
+        "Nothing answers SSH on that host and port. Check the port and that sshd is running."
+    } else if lower.contains("timed out") || lower.contains("no route to host") {
+        "The server did not answer in time. A firewall or VPN may be in the way."
+    } else if lower.contains("host key verification failed") || lower.contains("remote host identification has changed") {
+        "The server's host key changed since the first connection. If the server was rebuilt, remove it here and add it again."
+    } else if lower.contains("invalid format") || lower.contains("error in libcrypto") || lower.contains("load key") {
+        "The private key could not be read. Paste the whole key, including the BEGIN and END lines, without a passphrase."
+    } else {
+        ""
+    };
+    match (what, e.is_empty()) {
+        ("", true) => "SSH failed without saying why.".into(),
+        ("", false) => format!("SSH failed: {e}"),
+        (w, true) => w.into(),
+        (w, false) => format!("{w} ({e})"),
+    }
 }
 
 /// Host and user names must not be able to look like options or shell text.
@@ -108,15 +179,28 @@ fn split_pattern(path: &str) -> Option<(&str, &str)> {
     name.contains(['*', '?', '[']).then_some((if folder.is_empty() { "/" } else { folder }, name))
 }
 
-fn find_args(path: &str) -> Vec<String> {
-    match split_pattern(path) {
+/// find's arguments for a configured path; with `minutes`, only files changed in that many minutes.
+fn find_args(path: &str, minutes: Option<u64>) -> Vec<String> {
+    let mut args = match split_pattern(path) {
         Some((folder, name)) => ["-H", folder, "-maxdepth", "1", "-type", "f", "-name", name].map(String::from).to_vec(),
         None => ["-H", path, "-maxdepth", "3", "-type", "f"].map(String::from).to_vec(),
+    };
+    if let Some(m) = minutes {
+        args.extend(["-mmin".to_string(), format!("-{}", m.max(1))]);
     }
+    args
+}
+
+/// What the server's grep can do, found out once per session.
+#[derive(Clone, Copy)]
+struct Tools {
+    grep_text: bool,
+    zgrep: bool,
 }
 
 pub struct Session<'a> {
     server: &'a Server,
+    tools: tokio::sync::OnceCell<Tools>,
     /// A key pasted into the app is written here for the life of the session only.
     temp_key: Option<PathBuf>,
     known_hosts: PathBuf,
@@ -135,6 +219,7 @@ impl<'a> Session<'a> {
     pub async fn open(server: &'a Server, key: Option<Vec<u8>>, data_dir: &std::path::Path) -> anyhow::Result<Session<'a>> {
         let mut session = Session {
             server,
+            tools: tokio::sync::OnceCell::new(),
             temp_key: None,
             known_hosts: data_dir.join("known_hosts"),
             data_dir: data_dir.to_path_buf(),
@@ -200,37 +285,116 @@ impl<'a> Session<'a> {
         command
     }
 
-    /// Every readable file under the configured paths, with a warning for each path that had none.
-    pub async fn files(&self) -> anyhow::Result<(Vec<String>, Vec<String>)> {
+    /// Signs in and runs nothing but `true`, to check the host, port, user and key.
+    pub async fn check(&self) -> Check {
+        let run = tokio::time::timeout(std::time::Duration::from_secs(25), self.command("true", &[]).output()).await;
+        let (ok, message) = match run {
+            Err(_) => (false, "The server did not answer in time. A firewall or VPN may be in the way.".to_string()),
+            Ok(Err(e)) => (false, format!("Could not run ssh on this machine: {e}. Install the OpenSSH client.")),
+            Ok(Ok(out)) if out.status.success() => (true, format!("Signed in as {}.", self.server.username)),
+            Ok(Ok(out)) => (false, plain_ssh_error(&String::from_utf8_lossy(&out.stderr))),
+        };
+        Check {
+            name: "Reach the server and sign in".into(),
+            ok,
+            message,
+        }
+    }
+
+    /// Whether grep runs on the server (it does on any normal Linux).
+    pub async fn grep_available(&self) -> bool {
+        matches!(self.command("grep", &["-q".into(), "x".into(), "/dev/null".into()]).output().await, Ok(o) if o.status.code() == Some(1) || o.status.success())
+    }
+
+    /// grep exits 1 for "no match" and 2 for a bad option; 127 means the program is missing.
+    async fn tools(&self) -> Tools {
+        *self
+            .tools
+            .get_or_init(|| async {
+                let code = |program: &'static str, args: &'static [&'static str]| async move {
+                    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+                    self.command(program, &args).output().await.ok().and_then(|o| o.status.code())
+                };
+                Tools {
+                    grep_text: code("grep", &["-a", "-q", "x", "/dev/null"]).await == Some(1),
+                    zgrep: matches!(code("zgrep", &["-q", "x", "/dev/null"]).await, Some(0..=1)),
+                }
+            })
+            .await
+    }
+
+    /// Every readable file under the configured paths, with the path it came from,
+    /// and a warning for each path that had none. With `minutes`, only files changed since then.
+    pub async fn files(&self, minutes: Option<u64>) -> anyhow::Result<(Vec<(String, String)>, Vec<String>)> {
         let mut files = Vec::new();
         let mut warnings = Vec::new();
         for path in &self.server.log_paths {
             check_path(path)?;
-            let out = tokio::time::timeout(std::time::Duration::from_secs(30), self.command("find", &find_args(path)).output())
+            let out = tokio::time::timeout(std::time::Duration::from_secs(30), self.command("find", &find_args(path, minutes)).output())
                 .await
                 .context("listing files timed out")?
                 .context("cannot run the command")?;
             // ssh itself exits with 255.
             if out.status.code() == Some(255) {
-                bail!("SSH connection failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+                bail!("{}", plain_ssh_error(&String::from_utf8_lossy(&out.stderr)));
             }
             let found: Vec<String> = String::from_utf8_lossy(&out.stdout).lines().map(String::from).collect();
             if found.is_empty() {
                 let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                warnings.push(format!("No files at {path}{}", if why.is_empty() { String::new() } else { format!(": {why}") }));
+                let recent = if minutes.is_some() { " changed in the time range" } else { "" };
+                warnings.push(format!(
+                    "No files{recent} at {path}{}",
+                    if why.is_empty() { String::new() } else { format!(": {why}") }
+                ));
             }
-            files.extend(found);
+            files.extend(found.into_iter().map(|f| (f, path.clone())));
         }
         if self.server.kind == "local" {
-            files.retain(|f| local_allowed(std::path::Path::new(f), &self.data_dir));
+            files.retain(|(f, _)| local_allowed(std::path::Path::new(f), &self.data_dir));
         }
         files.sort();
-        files.dedup();
+        files.dedup_by(|a, b| a.0 == b.0);
         if files.len() > MAX_FILES {
             warnings.push(format!("Only the first {MAX_FILES} of {} files are searched", files.len()));
             files.truncate(MAX_FILES);
         }
         Ok((files, warnings))
+    }
+
+    /// Streams only the lines of a file that have a searched value, with the lines around them,
+    /// found by grep on the server (zgrep for .gz), so a large log is not copied. `path` must come from `files()`.
+    pub async fn grep(&self, path: &str, query: &GrepQuery) -> anyhow::Result<FileStream> {
+        let tools = self.tools().await;
+        if path.ends_with(".gz") && !tools.zgrep {
+            // No zgrep there: read the whole file instead.
+            return self.read(path);
+        }
+        let program = if path.ends_with(".gz") { "zgrep" } else { "grep" };
+        let mut child = self
+            .command(program, &query.args(path, tools.grep_text))
+            .spawn()
+            .context("cannot run the command")?;
+        let stdout = child.stdout.take().context("no output")?;
+        // grep puts "--" between groups of lines that are not next to each other; they are not log lines.
+        let (writer, reader) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = BufReader::with_capacity(64 * 1024, stdout).split(b'\n');
+            let mut writer = writer;
+            while let Ok(Some(line)) = lines.next_segment().await {
+                if line == b"--" {
+                    continue;
+                }
+                if writer.write_all(&line).await.is_err() || writer.write_all(b"\n").await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(FileStream {
+            child,
+            reader: Some(Box::pin(BufReader::new(reader))),
+            no_match_ok: true,
+        })
     }
 
     /// Streams a file, unpacking .gz. `path` must come from `files()`.
@@ -245,6 +409,7 @@ impl<'a> Session<'a> {
         Ok(FileStream {
             child,
             reader: Some(Box::pin(BufReader::with_capacity(64 * 1024, stdout))),
+            no_match_ok: false,
         })
     }
 }
@@ -252,6 +417,8 @@ impl<'a> Session<'a> {
 pub struct FileStream {
     child: Child,
     pub reader: Option<Pin<Box<dyn AsyncBufRead + Send>>>,
+    /// grep exits with 1 when nothing matched, which is not a failure.
+    no_match_ok: bool,
 }
 
 impl FileStream {
@@ -262,7 +429,11 @@ impl FileStream {
             stderr.take(2000).read_to_string(&mut err).await?;
         }
         let status = self.child.wait().await?;
-        anyhow::ensure!(status.success(), "could not read the file: {}", err.trim());
+        if status.code() == Some(255) {
+            bail!("{}", plain_ssh_error(&err));
+        }
+        let fine = status.success() || (self.no_match_ok && status.code() == Some(1));
+        anyhow::ensure!(fine, "could not read the file: {}", err.trim());
         Ok(())
     }
 }
@@ -280,5 +451,26 @@ mod tests {
         assert!(check_path("/var/log/*/x.log").is_err());
         assert!(check_path("/var/log/app/*.log").is_ok());
         assert_eq!(quote("a'$(id)"), r"'a'\''$(id)'");
+    }
+
+    #[test]
+    fn grep_and_find_arguments() {
+        let q = GrepQuery {
+            values: vec!["PRT-1".into(), "-x".into()],
+            regex: false,
+            ignore_case: true,
+            before: 10,
+            after: 900,
+        };
+        assert_eq!(
+            q.args("/var/log/a.log", true),
+            ["-a", "-F", "-i", "-B", "10", "-A", "500", "-e", "PRT-1", "-e", "-x", "--", "/var/log/a.log"]
+        );
+        assert_eq!(q.args("/var/log/a.log", false)[0], "-F");
+        assert_eq!(
+            find_args("/var/log/app/*.log", Some(90)),
+            ["-H", "/var/log/app", "-maxdepth", "1", "-type", "f", "-name", "*.log", "-mmin", "-90"]
+        );
+        assert!(plain_ssh_error("user@h: Permission denied (publickey).").starts_with("The server did not accept the key"));
     }
 }

@@ -153,10 +153,18 @@ pub async fn execute(State(state): State<AppState>, user: User, Json(mut req): J
                 .await?
                 .filter(|p| p.visible_to(&user))
                 .ok_or(AppError::NotFound)?;
-            req.cluster_id = Some(p.cluster_id);
             req.workloads = p.workloads();
+            req.cluster_id = (!req.workloads.is_empty() && !p.cluster_id.is_nil()).then_some(p.cluster_id);
             req.namespaces = if p.namespace.is_empty() { Vec::new() } else { vec![p.namespace.clone()] };
-            req.servers.clear();
+            req.servers = p
+                .servers()
+                .into_iter()
+                .map(|(server_id, paths)| crate::search::types::ServerTarget {
+                    server_id,
+                    files: None,
+                    paths: Some(paths),
+                })
+                .collect();
             Some(p)
         }
         None => None,

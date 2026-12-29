@@ -62,8 +62,9 @@ too. Data is kept in the `data` folder at the top of the repository, and it open
 1. **Clusters**: enter the cluster's API server endpoint, CA certificate and a read-only service-account token.
    **Connect** checks it first (reachable, certificate, token, permission to read pod logs) and saves it only when
    every check passes. The page shows the kubectl commands that make the token.
-2. **Projects**: **New project**, pick the cluster and namespace, **Get pods**, keep the pods you need, put them in
-   order and write a script for each step.
+   Or **Servers**: a Linux server over SSH (host, user, private key) and its log folders, checked the same way.
+2. **Projects**: **New project**, pick the cluster and namespace and tick any server log folders, **Get pods and log
+   files**, keep the ones you need, put them in order and write a script for each step.
 3. **Trace**: pick the project and search any ID. **Edit pod order** there changes its pods and scripts.
 
 ### Users
@@ -141,8 +142,10 @@ again on your machine and press **Get pods** again.
 
 ## Projects: set up once, search many times
 
-1. Open **Projects**, press **New project**, give it a name and pick the cluster.
-2. Press **Get pods**. Every pod of the cluster is listed; remove the ones you don't need and drag the rest into order.
+1. Open **Projects**, press **New project**, give it a name and pick the cluster (or **No cluster** when every step is
+   on a Linux server). Tick the server log folders the request goes through.
+2. Press **Get pods and log files**. Every pod of the cluster and each ticked log folder is listed; remove the ones you
+   don't need and drag the rest into order. One project can mix pods and server log files.
 3. Each row is a **step**. **Line has** picks the log line for the step (like `received`); leave it empty for any line
    with the ID. The **script** is the sentence shown when the step is found, like `Request @id received`;
    `@id` (or `@search`) becomes what you searched. The copy button gives a pod another step (one pod can log several steps).
@@ -165,6 +168,38 @@ and writes `logtrail-steps.json`:
 kind or the pod's hash suffix, `{id}`, `{{transactionId}}`, `${ID}` and the like become `@id`, `any line` means an
 empty **Line has**, a `step` number sets the order, and repeated steps are dropped. Steps for pods that aren't in the
 cluster are skipped and listed. Check the steps, then **Save project**.
+
+## Linux servers over SSH
+
+**Servers** adds a Linux server: a name, host, port, user, a private key without a passphrase (stored encrypted), the
+log folders one per line (a folder, or a folder with a file pattern like `/var/log/order-service/*.log`) and the time
+zone of the log times. **Connect** checks it before saving: it signs in, finds the log files and checks that grep is
+there. Each user adds their own servers and sees only those; the admin sees all of them.
+
+When a project has server steps, logtrail runs `grep` on the server (`zgrep` for `.gz`, where it is installed) in
+only the files changed within the search's time range, and brings back only the lines with the ID and the 10 lines
+before and after, so large logs are not copied. Nothing else runs on the server: it lists files with `find` and reads
+with `grep`, in the configured folders only. The host key is remembered on the first connect (in `known_hosts` in the
+data folder) and a changed key is refused. Only key sign-in is used; set up a user like this:
+
+```sh
+ssh-keygen -t ed25519 -N "" -f logtrail_key -C logtrail     # on your computer; paste logtrail_key in logtrail
+sudo useradd -m logtrail && sudo usermod -aG adm logtrail   # on the server; adm can read /var/log on most systems
+sudo -u logtrail mkdir -p -m 700 ~logtrail/.ssh
+cat logtrail_key.pub | sudo -u logtrail tee -a ~logtrail/.ssh/authorized_keys
+```
+
+In **Download skill** and **Import JSON**, a server's log files go by `server name:log folder`, like
+`orders-vm:/var/log/order-service/*.log`.
+
+To try it on one machine, run a throwaway SSH server in Docker with a few log lines, then add it on **Servers** with
+host `127.0.0.1`, port `2222`, user `logs`, the `logtrail_key` file and the folder `/var/log/app/*.log`:
+
+```sh
+ssh-keygen -t ed25519 -N "" -f logtrail_key -C logtrail
+docker run -d --name logtrail-ssh -p 127.0.0.1:2222:2222 -e USER_NAME=logs -e PUBLIC_KEY="$(cat logtrail_key.pub)" linuxserver/openssh-server
+docker exec logtrail-ssh sh -c 'mkdir -p /var/log/app && echo "$(date -u +%FT%TZ) INFO Order ORD-1 received" > /var/log/app/order.log && chmod -R a+rX /var/log/app'
+```
 
 ## Try it
 
@@ -211,7 +246,6 @@ The other ways, under **Advanced** on the Clusters page (admin only):
 | Azure AKS | subscription, tenant, client ID and secret, or a managed / workload identity | AKS Cluster User role |
 | Google GKE | project ID and a service account key, or workload identity | Kubernetes Engine Viewer, plus `pods/log` |
 | Oracle OKE | compartment, then an API signing key or an OCI config file | use clusters in the compartment |
-| Any server | host, user, SSH private key without passphrase, log paths | a read-only user |
 
 Inside the cluster the account only needs `get`, `list`, `watch` on `pods`, `pods/log`, `namespaces`, `nodes`
 (see the ClusterRole in `deploy/kubernetes.yaml`). **Test connection** checks sign-in, reachability, permissions
@@ -280,7 +314,8 @@ The compose file listens on your own machine only. Put HTTPS in front before oth
 - A hop with no lines is not proof of failure: the logs may have rotated or the window may be too narrow.
 - Kubernetes keeps only recent container logs (and one previous run). Older logs need a log store such as
   Loki or OpenSearch, which logtrail does not connect to yet.
-- Plain servers must be Linux or Unix. Text logs only (`.gz` is unpacked). Wildcards work in file names, not folders.
+- Servers must be Linux or Unix with SSH, `find` and `grep`. Text logs only (`.gz` is unpacked). Wildcards work in
+  file names, not folders. A regular-expression search reads the whole files, since grep's syntax differs.
 - Error detection is rule based. An error near your ID is shown as a warning, not as your transaction failing.
 - Run one copy of the app: search progress is held in memory.
 

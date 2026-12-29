@@ -177,7 +177,8 @@ pub async fn servers(State(state): State<AppState>, user: User) -> AppResult<Jso
             .filter(|s| user.can_server(s.id))
             .map(|s| {
                 json!({"id": s.id, "name": s.name, "kind": s.kind, "host": s.host, "port": s.port, "username": s.username,
-            "key_path": s.key_path, "has_key": s.key_encrypted.is_some(), "log_paths": s.log_paths, "utc_offset": s.utc_offset})
+            "key_path": s.key_path, "has_key": s.key_encrypted.is_some(), "log_paths": s.log_paths, "utc_offset": s.utc_offset,
+            "mine": s.owner_id == user.id.to_string()})
             })
             .collect(),
     ))
@@ -186,6 +187,7 @@ pub async fn servers(State(state): State<AppState>, user: User) -> AppResult<Jso
 #[derive(Deserialize)]
 pub struct NewServer {
     name: String,
+    #[serde(default = "ssh")]
     kind: String,
     #[serde(default)]
     host: String,
@@ -201,12 +203,17 @@ pub struct NewServer {
     utc_offset: String,
 }
 
-pub async fn create_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
-    user.require_admin()?;
+fn ssh() -> String {
+    "ssh".into()
+}
+
+/// Checks the form and turns it into a server (not saved). Only an admin may read this machine's files
+/// or use a key file on this machine; everyone else pastes a key.
+fn server_from(new: &NewServer, user: &User) -> Result<server::Server, AppError> {
     let bad = |e: anyhow::Error| AppError::BadRequest(e.to_string());
     let paths: Vec<String> = new.log_paths.iter().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
     if new.name.trim().is_empty() || paths.is_empty() {
-        return Err(AppError::BadRequest("Give the server a name and at least one log path".into()));
+        return Err(AppError::BadRequest("Give the server a name and at least one log folder".into()));
     }
     for p in &paths {
         check_path(p).map_err(bad)?;
@@ -215,22 +222,112 @@ pub async fn create_server(State(state): State<AppState>, user: User, Json(new):
         "ssh" => {
             check_name(new.host.trim(), "Host").map_err(bad)?;
             check_name(new.username.trim(), "User name").map_err(bad)?;
+            if new.private_key.trim().is_empty() && new.key_path.trim().is_empty() {
+                return Err(AppError::BadRequest("Paste the private key that signs in to this server".into()));
+            }
         }
-        "local" => {}
+        "local" if user.is_admin() => {}
+        "local" => return Err(AppError::Forbidden),
         _ => return Err(AppError::BadRequest("Kind must be ssh or local".into())),
     }
-    let offset = if new.utc_offset.trim().is_empty() {
+    if !new.key_path.trim().is_empty() && !user.is_admin() {
+        return Err(AppError::BadRequest(
+            "Paste the private key; a key file on this machine is for the admin".into(),
+        ));
+    }
+    let utc_offset = if new.utc_offset.trim().is_empty() {
         "+00:00".to_string()
     } else {
         new.utc_offset.trim().to_string()
     };
-    if crate::search::timestamps::parse_offset(&offset).is_none() {
+    if crate::search::timestamps::parse_offset(&utc_offset).is_none() {
         return Err(AppError::BadRequest("Time zone must look like +05:30".into()));
     }
     let port = new.port.unwrap_or(22);
     if !(1..=65535).contains(&port) {
         return Err(AppError::BadRequest("Port must be between 1 and 65535".into()));
     }
+    Ok(server::Server {
+        id: Uuid::nil(),
+        name: new.name.trim().to_string(),
+        kind: new.kind.clone(),
+        host: new.host.trim().to_string(),
+        port,
+        username: new.username.trim().to_string(),
+        key_path: new.key_path.trim().to_string(),
+        key_encrypted: None,
+        log_paths: paths,
+        utc_offset,
+        owner_id: user.id.to_string(),
+    })
+}
+
+/// The checks Connect shows: sign in, then find files in each log folder.
+async fn server_checks(state: &AppState, server: &server::Server, key: Option<Vec<u8>>) -> anyhow::Result<(bool, Vec<server::Check>, Vec<String>)> {
+    let session = Session::open(server, key, &state.config.data_dir).await?;
+    let mut checks = Vec::new();
+    if server.kind == "ssh" {
+        let signed_in = session.check().await;
+        let ok = signed_in.ok;
+        checks.push(signed_in);
+        if !ok {
+            return Ok((false, checks, Vec::new()));
+        }
+    }
+    let (files, warnings) = match session.files(None).await {
+        Ok(v) => v,
+        Err(e) => {
+            checks.push(server::Check {
+                name: "Find log files".into(),
+                ok: false,
+                message: e.to_string(),
+            });
+            return Ok((false, checks, Vec::new()));
+        }
+    };
+    let found = !files.is_empty();
+    let mut message = if found {
+        format!("{} log file(s) found.", files.len())
+    } else {
+        "No log files found in these folders.".to_string()
+    };
+    if !warnings.is_empty() {
+        message.push(' ');
+        message.push_str(&warnings.join(" "));
+    }
+    checks.push(server::Check {
+        name: "Find log files".into(),
+        ok: found,
+        message,
+    });
+    // grep does the searching on the server.
+    if server.kind == "ssh" {
+        let grep = tokio::time::timeout(std::time::Duration::from_secs(20), session.grep_available()).await;
+        let ok = matches!(grep, Ok(true));
+        checks.push(server::Check {
+            name: "Search on the server".into(),
+            ok,
+            message: if ok {
+                "grep is available.".into()
+            } else {
+                "grep was not found on the server; install it so logtrail can search there.".into()
+            },
+        });
+    }
+    let ok = checks.iter().all(|c| c.ok);
+    Ok((ok, checks, files.into_iter().map(|(f, _)| f).take(50).collect()))
+}
+
+/// Connect's check, before anything is saved.
+pub async fn try_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
+    let server = server_from(&new, &user)?;
+    let key = (!new.private_key.trim().is_empty()).then(|| new.private_key.trim().as_bytes().to_vec());
+    let (connected, checks, files) = server_checks(&state, &server, key).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+    Ok(Json(json!({ "connected": connected, "checks": checks, "files": files })))
+}
+
+pub async fn create_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
+    let s = server_from(&new, &user)?;
     let key = if new.private_key.trim().is_empty() {
         String::new()
     } else {
@@ -238,40 +335,51 @@ pub async fn create_server(State(state): State<AppState>, user: User, Json(new):
     };
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO servers (id, name, kind, host, port, username, key_path, key_encrypted, log_paths, utc_offset) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        "INSERT INTO servers (id, name, kind, host, port, username, key_path, key_encrypted, log_paths, utc_offset, owner_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
     )
     .bind(id.to_string())
-    .bind(new.name.trim().to_string())
-    .bind(new.kind.clone())
-    .bind(new.host.trim().to_string())
-    .bind(i64::from(port))
-    .bind(new.username.trim().to_string())
-    .bind(new.key_path.trim().to_string())
+    .bind(&s.name)
+    .bind(&s.kind)
+    .bind(&s.host)
+    .bind(i64::from(s.port))
+    .bind(&s.username)
+    .bind(&s.key_path)
     .bind(key)
-    .bind(serde_json::to_string(&paths).map_err(anyhow::Error::from)?)
-    .bind(offset)
+    .bind(serde_json::to_string(&s.log_paths).map_err(anyhow::Error::from)?)
+    .bind(&s.utc_offset)
+    .bind(user.id.to_string())
     .execute(&state.db)
     .await?;
-    audit(&state.db, &user.username, "add server", &format!("{} {}", new.name, paths.join(" "))).await;
+    audit(&state.db, &user.username, "add server", &format!("{} {}", s.name, s.log_paths.join(" "))).await;
     Ok(Json(json!({ "id": id })))
 }
 
+/// The admin, or the user who added it.
+async fn may_change_server(state: &AppState, user: &User, id: Uuid) -> AppResult<server::Server> {
+    let s = server::find(&state.db, id).await?.ok_or(AppError::NotFound)?;
+    if user.is_admin() || s.owner_id == user.id.to_string() {
+        Ok(s)
+    } else {
+        Err(AppError::NotFound)
+    }
+}
+
 pub async fn delete_server(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
-    user.require_admin()?;
+    let s = may_change_server(&state, &user, id).await?;
     sqlx::query("DELETE FROM servers WHERE id = $1").bind(id.to_string()).execute(&state.db).await?;
-    audit(&state.db, &user.username, "delete server", &id.to_string()).await;
+    audit(&state.db, &user.username, "delete server", &s.name).await;
     Ok(Json(json!({"ok": true})))
 }
 
-/// Connects and lists the files the configured paths match.
+/// Runs Connect's checks again on a saved server.
 pub async fn test_server(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     if !user.can_server(id) {
         return Err(AppError::Forbidden);
     }
     let server = server::find(&state.db, id).await?.ok_or(AppError::NotFound)?;
-    let session = Session::open(&server, state.server_key(&server)?, &state.config.data_dir).await?;
-    let (files, warnings) = session.files().await?;
-    Ok(Json(json!({ "files": files, "warnings": warnings })))
+    let key = state.server_key(&server)?;
+    let (connected, checks, files) = server_checks(&state, &server, key).await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+    Ok(Json(json!({ "connected": connected, "checks": checks, "files": files })))
 }
 
 /// Adds a mock cluster and a mock server so every screen can be tried without a cloud account.

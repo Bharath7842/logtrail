@@ -1,5 +1,5 @@
 "use client";
-import { Boxes, FolderKanban, Cloud, History, KeyRound, LogOut, Replace, Route, Shield } from "lucide-react";
+import { Boxes, FolderKanban, Cloud, History, KeyRound, LogOut, Replace, Route, Server, Shield } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import * as React from "react";
@@ -13,9 +13,10 @@ const UserContext = React.createContext<User | null>(null);
 export const useUser = () => React.useContext(UserContext)!;
 
 const MAIN = [
-  { href: "/trace/", label: "Trace", icon: Route, about: "Follow an ID through a project's pods, step by step." },
-  { href: "/projects/", label: "Projects", icon: FolderKanban, about: "Set up once: cluster, namespace, pods in order and a script for each step." },
+  { href: "/trace/", label: "Trace", icon: Route, about: "Follow an ID through a project's pods and log files, step by step." },
+  { href: "/projects/", label: "Projects", icon: FolderKanban, about: "Set up once: pods and server log files in order, and a script for each step." },
   { href: "/connections/", label: "Clusters", icon: Cloud, about: "Connect a cluster with its endpoint, CA certificate and a read-only token." },
+  { href: "/servers/", label: "Servers", icon: Server, about: "Add a Linux server over SSH and the folders where its logs are." },
   { href: "/history/", label: "History", icon: History, about: "Your recent searches. Open one to see its result again." },
   { href: "/pods/", label: "Pods", icon: Boxes, about: "Every pod of a cluster, with display names and groups." },
   { href: "/rules/", label: "Rules", icon: Replace, about: "Tidy what you see and decide which lines count as errors." },

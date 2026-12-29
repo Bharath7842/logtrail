@@ -16,8 +16,21 @@ pub async fn projects(State(state): State<AppState>, user: User) -> AppResult<Js
 
 async fn write(state: &AppState, user: &User, mut p: Project, id: Uuid, owner: Uuid) -> AppResult<Json<Value>> {
     p.check().map_err(|e| AppError::BadRequest(e.to_string()))?;
-    if !user.can_cluster(p.cluster_id) || (!p.namespace.is_empty() && !user.can_namespace(&p.namespace)) {
+    let has_pods = !p.workloads().is_empty();
+    if has_pods && (!user.can_cluster(p.cluster_id) || (!p.namespace.is_empty() && !user.can_namespace(&p.namespace))) {
         return Err(AppError::Forbidden);
+    }
+    // A server step must name one of that server's own log paths.
+    for (id, paths) in p.servers() {
+        if !user.can_server(id) {
+            return Err(AppError::Forbidden);
+        }
+        let server = crate::sources::server::find(&state.db, id)
+            .await?
+            .ok_or_else(|| AppError::BadRequest("A step names a server that no longer exists".into()))?;
+        if let Some(bad) = paths.iter().find(|path| !server.log_paths.contains(path)) {
+            return Err(AppError::BadRequest(format!("{bad} is not one of {}'s log paths", server.name)));
+        }
     }
     p.id = id;
     p.owner_id = owner;

@@ -5,6 +5,7 @@ import * as React from "react";
 import { blankProject, SetupModal, useProjects } from "@/components/projects";
 import { Shell } from "@/components/shell";
 import { Badge, Button, Card, CardTitle, Notice } from "@/components/ui";
+import { serverStep, stepLabel } from "@/lib/steps";
 import type { Project } from "@/lib/types";
 
 function Screen() {
@@ -17,6 +18,12 @@ function Screen() {
     }
   }, [projects, clusters]);
   const clusterName = (id: string) => clusters.find((c) => c.id === id)?.cluster_name ?? "-";
+  /** "Cluster · namespace", with the servers' log files when the project has some. */
+  const where = (p: Project) => {
+    const files = p.pods.some((s) => serverStep(s.workload));
+    const pods = p.pods.some((s) => !serverStep(s.workload));
+    return [pods && `${clusterName(p.cluster_id)} · ${p.namespace || "All namespaces"}`, files && "server log files"].filter(Boolean).join(" + ");
+  };
 
   return (
     <>
@@ -28,8 +35,8 @@ function Screen() {
         <Card>
           <CardTitle>Start here</CardTitle>
           <ol className="list-decimal space-y-1 pl-5 text-sm">
-            <li>Add your cluster on the <Link className="underline" href="/connections/">Clusters</Link> page (endpoint, CA certificate and token).</li>
-            <li>Press <b>New project</b>, pick the cluster and namespace, and press <b>Get pods</b>.</li>
+            <li>Add your cluster on the <Link className="underline" href="/connections/">Clusters</Link> page, or a Linux server on the <Link className="underline" href="/servers/">Servers</Link> page.</li>
+            <li>Press <b>New project</b>, pick the cluster and namespace or tick the server log folders, and press <b>Get pods and log files</b>.</li>
             <li>Keep the pods you need, put them in order and write a script for each step.</li>
             <li>Save, then trace any ID on the <b>Trace</b> page.</li>
           </ol>
@@ -43,7 +50,7 @@ function Screen() {
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-foreground text-base font-semibold text-background uppercase shadow-md">{p.name.slice(0, 1)}</span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-semibold" title={p.name}>{p.name}</div>
-                  <div className="truncate text-xs text-muted-foreground">{clusterName(p.cluster_id)} · {p.namespace || "All namespaces"}</div>
+                  <div className="truncate text-xs text-muted-foreground">{where(p)}</div>
                 </div>
                 <Badge variant="default">{p.pods.length} steps</Badge>
               </div>
@@ -51,7 +58,7 @@ function Screen() {
                 {p.pods.slice(0, 5).map((s, i) => (
                   <React.Fragment key={i}>
                     {i > 0 && <ChevronRight className="size-3" />}
-                    <span className="rounded-full border bg-muted/60 px-2 py-0.5">{s.name || s.workload.split("/").pop()}</span>
+                    <span className="rounded-full border bg-muted/60 px-2 py-0.5">{s.name || stepLabel(s.workload)}</span>
                   </React.Fragment>
                 ))}
                 {p.pods.length > 5 && <span>+{p.pods.length - 5} more</span>}

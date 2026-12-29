@@ -34,6 +34,9 @@ pub struct ServerTarget {
     /// Limit to these files. They must be inside the server's configured log paths.
     #[serde(default)]
     pub files: Option<Vec<String>>,
+    /// Limit to the files of these configured log paths (a project's server steps).
+    #[serde(default)]
+    pub paths: Option<Vec<String>>,
 }
 
 fn yes() -> bool {

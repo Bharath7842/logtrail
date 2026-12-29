@@ -19,6 +19,7 @@ pub fn router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/servers", get(admin::servers).post(admin::create_server))
         .route("/servers/{id}", delete(admin::delete_server))
         .route("/servers/{id}/test", post(admin::test_server))
+        .route("/servers/try", post(admin::try_server))
         .route("/mock/load", post(admin::load_mock))
         .route("/cloud/connect", post(cluster::connect))
         .route("/cloud/try", post(cluster::try_cluster))

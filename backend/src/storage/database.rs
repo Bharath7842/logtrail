@@ -38,6 +38,7 @@ pub async fn connect(url: &str) -> anyhow::Result<Db> {
         // Who added a cluster or project; '' is shown to admins only.
         "ALTER TABLE projects ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE cloud_connections ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE servers ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''",
     ] {
         let _ = sqlx::raw_sql(column).execute(&pool).await;
     }

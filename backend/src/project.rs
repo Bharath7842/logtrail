@@ -1,4 +1,5 @@
-//! A project is a cluster and a list of steps in a chosen order. A step is a pod, an optional text the
+//! A project is a list of steps in a chosen order. A step is a pod (of the project's cluster) or a
+//! server's log path ("server:<id>:<path>"), an optional text the
 //! line must have ("received"), and a sentence shown when such a line has the searched ID,
 //! like "Request @id received". One pod can have several steps.
 use crate::search::types::SourceResult;
@@ -30,6 +31,8 @@ pub struct Project {
     #[serde(default)]
     pub owner_id: Uuid,
     pub name: String,
+    /// The cluster of the pod steps; nil when every step is a server's log files.
+    #[serde(default, deserialize_with = "nil_if_empty", serialize_with = "empty_if_nil")]
     pub cluster_id: Uuid,
     /// The namespace whose pods are searched; empty means every namespace the user may see.
     #[serde(default)]
@@ -64,10 +67,39 @@ pub struct ProjectLine {
     pub source: Option<usize>,
 }
 
+/// A cluster id that may come as "" or null when the project has only server steps.
+fn nil_if_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Uuid, D::Error> {
+    let v: Option<String> = Option::deserialize(d)?;
+    match v.as_deref().map(str::trim) {
+        None | Some("") => Ok(Uuid::nil()),
+        Some(s) => Uuid::parse_str(s).map_err(serde::de::Error::custom),
+    }
+}
+
+fn empty_if_nil<S: serde::Serializer>(id: &Uuid, s: S) -> Result<S::Ok, S::Error> {
+    if id.is_nil() { s.serialize_str("") } else { s.serialize_str(&id.to_string()) }
+}
+
+/// How a project step names a server's configured log path.
+pub fn server_workload(server: Uuid, path: &str) -> String {
+    format!("server:{server}:{path}")
+}
+
+/// The server and log path of a server step, or None for a pod step.
+pub fn server_step(workload: &str) -> Option<(Uuid, &str)> {
+    let rest = workload.strip_prefix("server:")?;
+    let (id, path) = rest.split_once(':')?;
+    Some((Uuid::parse_str(id).ok()?, path))
+}
+
 impl Project {
     pub fn check(&self) -> anyhow::Result<()> {
         anyhow::ensure!(!self.name.trim().is_empty(), "Give the project a name");
-        anyhow::ensure!(!self.pods.is_empty(), "Keep at least one pod");
+        anyhow::ensure!(!self.pods.is_empty(), "Keep at least one pod or log file");
+        anyhow::ensure!(
+            self.cluster_id != Uuid::nil() || self.pods.iter().all(|p| server_step(&p.workload).is_some()),
+            "Pick a cluster for the pod steps"
+        );
         anyhow::ensure!(self.pods.len() <= 300, "A project can have up to 300 steps");
         anyhow::ensure!(
             self.pods
@@ -82,10 +114,23 @@ impl Project {
         user.is_admin() || self.owner_id == user.id
     }
 
-    /// Each pod once, in the order it first appears.
+    /// The servers of the server steps, each with its log paths in step order.
+    pub fn servers(&self) -> Vec<(Uuid, Vec<String>)> {
+        let mut out: Vec<(Uuid, Vec<String>)> = Vec::new();
+        for (id, path) in self.pods.iter().filter_map(|p| server_step(&p.workload)) {
+            match out.iter_mut().find(|(s, _)| *s == id) {
+                Some((_, paths)) if !paths.iter().any(|p| p == path) => paths.push(path.to_string()),
+                Some(_) => {}
+                None => out.push((id, vec![path.to_string()])),
+            }
+        }
+        out
+    }
+
+    /// Each pod once, in the order it first appears (server steps left out).
     pub fn workloads(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for p in &self.pods {
+        for p in self.pods.iter().filter(|p| server_step(&p.workload).is_none()) {
             if !out.contains(&p.workload) {
                 out.push(p.workload.clone());
             }
@@ -95,6 +140,11 @@ impl Project {
 }
 
 pub fn short_name(workload: &str) -> String {
+    if let Some((_, path)) = server_step(workload) {
+        // The folder and file pattern, like "order/*.log".
+        let parts: Vec<&str> = path.rsplit('/').take(2).collect();
+        return parts.into_iter().rev().collect::<Vec<_>>().join("/");
+    }
     workload.rsplit('/').next().unwrap_or(workload).to_string()
 }
 

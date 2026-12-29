@@ -197,35 +197,55 @@ async fn scan_pod(client: kube::Client, job: PodJob, plan: Arc<Plan>) -> SourceR
 async fn server_results(
     state: &AppState,
     user: &User,
+    req: &SearchRequest,
     target: &ServerTarget,
     plan: Arc<Plan>,
     warnings: &mut Vec<String>,
 ) -> anyhow::Result<Vec<SourceResult>> {
     anyhow::ensure!(user.can_server(target.server_id), "You don't have access to this server");
     let server = server::find(&state.db, target.server_id).await?.context("server not found")?;
-    let info = |file: &str| SourceInfo {
+    let info = |file: &str, from: &str| SourceInfo {
         kind: "file".into(),
         cluster: server.name.clone(),
         pod: file.to_string(),
         display_name: format!("{}: {}", server.name, file.rsplit('/').next().unwrap_or(file)),
         node: if server.kind == "local" { "this machine".into() } else { server.host.clone() },
+        // Project steps name a server's log path as "server:<id>:<path>".
+        workload: project::server_workload(server.id, from),
         ..Default::default()
     };
     let session = Session::open(&server, state.server_key(&server)?, &state.config.data_dir).await?;
-    let (mut files, listing) = session.files().await?;
+    // A file not changed since the start of the time range has no line in it.
+    let minutes = plan.since.map(|s| ((plan.now - s).num_seconds().max(0) as u64).div_ceil(60) + 1);
+    let (mut files, listing) = session.files(minutes).await?;
     warnings.extend(listing.into_iter().map(|w| format!("{}: {w}", server.name)));
     if let Some(wanted) = &target.files {
-        files.retain(|f| wanted.contains(f));
+        files.retain(|(f, _)| wanted.contains(f));
+    }
+    if let Some(paths) = &target.paths {
+        files.retain(|(_, from)| paths.contains(from));
     }
     let offset = parse_offset(&server.utc_offset).context("server time zone is invalid")?;
+    // grep on the server sends back only the lines with the ID and the lines around them.
+    // A regular expression is read in full, because grep's syntax differs from logtrail's.
+    let query = (req.mode != MatchMode::Regex).then(|| server::GrepQuery {
+        values: split_values(&req.value),
+        regex: false,
+        ignore_case: !req.case_sensitive,
+        before: plan.before,
+        after: plan.after,
+    });
     // A few files at a time per server, to stay gentle on it.
     let results = stream::iter(files)
-        .map(|file| {
-            let (plan, session, info) = (plan.clone(), &session, info(&file));
+        .map(|(file, from)| {
+            let (plan, session, info, query) = (plan.clone(), &session, info(&file, &from), query.as_ref());
             async move {
                 let mut scanner = Scanner::new(plan.clone(), offset).for_service(&file);
                 let work = async {
-                    let mut stream = session.read(&file)?;
+                    let mut stream = match query {
+                        Some(q) => session.grep(&file, q).await?,
+                        None => session.read(&file)?,
+                    };
                     let reader = stream.reader.take().context("no output")?;
                     scanner.read(reader, false).await?;
                     if !plan.cancel.is_cancelled() {
@@ -327,7 +347,7 @@ pub async fn execute(
             break;
         }
         progress.send_modify(|p| p.current = "Reading server logs".into());
-        match server_results(&state, &user, target, plan.clone(), &mut warnings).await {
+        match server_results(&state, &user, &req, target, plan.clone(), &mut warnings).await {
             Ok(found) => {
                 progress.send_modify(|p| p.matches += found.iter().map(|f| f.match_count).sum::<u64>());
                 sources.extend(found);
