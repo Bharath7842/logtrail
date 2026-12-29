@@ -176,9 +176,18 @@ passphrase if it has one (stored encrypted), the log folders one per line (a fol
 times. **Connect** checks it before saving: it signs in, finds the log files and checks that grep is there. Each user
 adds their own servers and sees only those; the admin sees all of them.
 
+**Edit** changes a saved server and checks it again before saving. Leave the password or key empty to keep the saved
+one; when the host, port, user or way to sign in changes, it has to be entered again. If you remove or rename a log
+folder, logtrail names the projects that use it.
+
+In a project's setup, **Search files** next to a log folder lists its files. Narrow them by file name or by text inside
+the logs, take off the ones you don't need, and **Add only these** makes a step for each file left. This only changes
+the project: logtrail never changes or deletes a file on the server.
+
 When a project has server steps, logtrail runs `grep` on the server (`zgrep` for `.gz`, where it is installed) in
 only the files changed within the search's time range, and brings back only the lines with the ID and the 10 lines
-before and after, so large logs are not copied. Nothing else runs on the server: it lists files with `find` and reads
+before and after, so large logs are not copied. With many files it first asks which ones have the ID, 25 files per
+connection, and opens only those (up to 5000 files per server). Nothing else runs on the server: it lists files with `find` and reads
 with `grep`, in the configured folders only. The server's host key is remembered on the first connect (in
 `known_hosts` in the data folder) and a changed key is refused.
 

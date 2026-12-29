@@ -9,7 +9,9 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
-pub const MAX_FILES: usize = 200;
+pub const MAX_FILES: usize = 5000;
+/// How many files one grep looks through when finding the files that have the ID.
+const FILES_PER_GREP: usize = 25;
 
 /// For files read on this machine: never the app's own data (database, keys) or kernel folders.
 /// The mock log folder is the one exception.
@@ -96,6 +98,15 @@ pub struct Server {
 }
 
 impl Server {
+    /// Whether a project step may name this path: a configured log path, or a file in one. What is read is
+    /// decided by `Session::files`, which lists only the configured paths.
+    pub fn covers(&self, path: &str) -> bool {
+        self.log_paths.iter().any(|p| {
+            let folder = split_pattern(p).map_or(p.trim_end_matches('/'), |(folder, _)| folder);
+            path == p || (check_path(path).is_ok() && path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/') || folder == "/"))
+        })
+    }
+
     pub fn uses_password(&self) -> bool {
         self.kind == "ssh" && self.auth == "password"
     }
@@ -129,22 +140,55 @@ impl GrepQuery {
     /// `text`: grep's -a, so a stray binary byte doesn't hide the lines (GNU grep; BusyBox has no -a).
     fn args(&self, file: &str, text: bool) -> Vec<String> {
         let mut args: Vec<String> = if text { vec!["-a".into()] } else { Vec::new() };
-        args.push(if self.regex { "-E" } else { "-F" }.into());
-        if self.ignore_case {
-            args.push("-i".into());
-        }
+        self.how(&mut args);
         args.extend([
             "-B".to_string(),
             self.before.min(500).to_string(),
             "-A".to_string(),
             self.after.min(500).to_string(),
         ]);
-        for v in &self.values {
-            args.extend(["-e".to_string(), v.clone()]);
-        }
+        self.what(&mut args);
         args.extend(["--".to_string(), file.to_string()]);
         args
     }
+
+    /// Arguments that only name the files with a match; grep stops reading each at its first one.
+    fn list_args(&self, files: &[String], text: bool) -> Vec<String> {
+        let mut args: Vec<String> = vec!["-l".into()];
+        if text {
+            args.push("-a".into());
+        }
+        self.how(&mut args);
+        self.what(&mut args);
+        args.push("--".into());
+        args.extend(files.iter().cloned());
+        args
+    }
+
+    fn how(&self, args: &mut Vec<String>) {
+        args.push(if self.regex { "-E" } else { "-F" }.into());
+        if self.ignore_case {
+            args.push("-i".into());
+        }
+    }
+
+    fn what(&self, args: &mut Vec<String>) {
+        for v in &self.values {
+            args.extend(["-e".to_string(), v.clone()]);
+        }
+    }
+}
+
+/// From the answer of `grep -l`: the files it named, and those it complained about.
+/// If it failed without naming any file, all of them.
+fn files_to_read(files: Vec<String>, stdout: &str, stderr: &str, code: Option<i32>) -> Vec<String> {
+    let named: std::collections::HashSet<&str> = stdout.lines().collect();
+    let failed = !matches!(code, Some(0 | 1));
+    let blamed = |f: &String| stderr.contains(f.as_str());
+    if failed && !files.iter().any(blamed) {
+        return files;
+    }
+    files.into_iter().filter(|f| named.contains(f.as_str()) || blamed(f)).collect()
 }
 
 /// One step of the connection check, in plain words.
@@ -475,6 +519,52 @@ impl<'a> Session<'a> {
         Ok((files, warnings))
     }
 
+    /// `with_match` for any number of files, a few connections at a time.
+    pub async fn all_with_match(&self, files: &[String], query: &GrepQuery) -> anyhow::Result<Vec<String>> {
+        use futures::stream::{StreamExt, TryStreamExt};
+        let batches: Vec<Vec<String>> = files.chunks(FILES_PER_GREP).map(<[String]>::to_vec).collect();
+        let found: Vec<Vec<String>> = futures::stream::iter(batches)
+            .map(|batch| async move { self.with_match(&batch, query).await })
+            .buffered(4)
+            .try_collect()
+            .await?;
+        Ok(found.into_iter().flatten().collect())
+    }
+
+    /// Which of these files need reading: those with a searched value, found by one `grep -l` for all of them,
+    /// and those grep could not read, so that reading them reports why. `files` must come from `files()`.
+    async fn with_match(&self, files: &[String], query: &GrepQuery) -> anyhow::Result<Vec<String>> {
+        let tools = self.tools().await;
+        let (packed, plain): (Vec<String>, Vec<String>) = files.iter().cloned().partition(|f| f.ends_with(".gz"));
+        let mut wanted = Vec::new();
+        for (program, group) in [("grep", plain), ("zgrep", packed)] {
+            if group.is_empty() {
+                continue;
+            }
+            if program == "zgrep" && !tools.zgrep {
+                wanted.extend(group);
+                continue;
+            }
+            let out = tokio::time::timeout(
+                std::time::Duration::from_secs(300),
+                self.command(program, &query.list_args(&group, tools.grep_text)).output(),
+            )
+            .await;
+            let Ok(out) = out else {
+                // Too much for one go; each file then gets its own time.
+                wanted.extend(group);
+                continue;
+            };
+            let out = out.context("cannot run the command")?;
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if out.status.code() == Some(255) {
+                bail!("{}", plain_ssh_error(&stderr, self.server.uses_password()));
+            }
+            wanted.extend(files_to_read(group, &String::from_utf8_lossy(&out.stdout), &stderr, out.status.code()));
+        }
+        Ok(wanted)
+    }
+
     /// Streams only the lines of a file that have a searched value, with the lines around them,
     /// found by grep on the server (zgrep for .gz), so a large log is not copied. `path` must come from `files()`.
     pub async fn grep(&self, path: &str, query: &GrepQuery) -> anyhow::Result<FileStream> {
@@ -567,6 +657,25 @@ mod tests {
         assert!(check_path("relative/x.log").is_err());
         assert!(check_path("/var/log/*/x.log").is_err());
         assert!(check_path("/var/log/app/*.log").is_ok());
+        let mut s = Server::from(Row {
+            id: String::new(),
+            name: "s".into(),
+            kind: "ssh".into(),
+            host: "h".into(),
+            port: 22,
+            username: "u".into(),
+            key_path: String::new(),
+            key_encrypted: String::new(),
+            log_paths: r#"["/var/log/app", "/opt/x/*.log"]"#.into(),
+            utc_offset: "+00:00".into(),
+            owner_id: String::new(),
+            auth: String::new(),
+            passphrase_encrypted: String::new(),
+        });
+        assert!(s.covers("/var/log/app") && s.covers("/var/log/app/a.log") && s.covers("/opt/x/*.log") && s.covers("/opt/x/a.log"));
+        assert!(!s.covers("/var/log/apple/a.log") && !s.covers("/etc/passwd") && !s.covers("/var/log/app/../secret"));
+        s.log_paths = vec!["/opt/x/*.log".into()];
+        assert!(!s.covers("/var/log/app/a.log"));
         assert_eq!(quote("a'$(id)"), r"'a'\''$(id)'");
     }
 
@@ -584,6 +693,16 @@ mod tests {
             ["-a", "-F", "-i", "-B", "10", "-A", "500", "-e", "PRT-1", "-e", "-x", "--", "/var/log/a.log"]
         );
         assert_eq!(q.args("/var/log/a.log", false)[0], "-F");
+        assert_eq!(
+            q.list_args(&["/a.log".into(), "/b.log".into()], true),
+            ["-l", "-a", "-F", "-i", "-e", "PRT-1", "-e", "-x", "--", "/a.log", "/b.log"]
+        );
+        let files = || vec!["/a.log".to_string(), "/b.log".to_string(), "/c.log".to_string()];
+        assert_eq!(files_to_read(files(), "/b.log\n", "", Some(0)), ["/b.log"]);
+        assert!(files_to_read(files(), "", "", Some(1)).is_empty());
+        // One unreadable file is still read, so its error is shown; a failure that names no file rules nothing out.
+        assert_eq!(files_to_read(files(), "/b.log\n", "grep: /c.log: Permission denied\n", Some(2)), ["/b.log", "/c.log"]);
+        assert_eq!(files_to_read(files(), "", "killed", None), files());
         assert_eq!(
             find_args("/var/log/app/*.log", Some(90)),
             ["-H", "/var/log/app", "-maxdepth", "1", "-type", "f", "-name", "*.log", "-mmin", "-90"]

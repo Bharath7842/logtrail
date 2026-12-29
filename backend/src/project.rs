@@ -171,7 +171,7 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
             let mut found: Vec<(usize, &crate::search::types::ResultLine)> = sources
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.info.workload == p.workload)
+                .filter(|(_, s)| reads(&p.workload, &s.info))
                 .flat_map(|(i, s)| s.blocks.iter().flatten().filter(|l| l.is_match).map(move |l| (i, l)))
                 .filter(|(_, l)| has(&l.original, &p.line_has))
                 .collect();
@@ -221,6 +221,15 @@ pub fn lines(project: &Project, sources: &[SourceResult]) -> Vec<ProjectLine> {
             }
         })
         .collect()
+}
+
+/// Whether a step reads this log: its pod, its server log path, or the one file it names.
+fn reads(workload: &str, log: &crate::search::types::SourceInfo) -> bool {
+    log.workload == workload
+        || match (server_step(workload), server_step(&log.workload)) {
+            (Some((step, path)), Some((server, _))) => step == server && log.pod == path,
+            _ => false,
+        }
 }
 
 fn has(line: &str, text: &str) -> bool {
@@ -285,6 +294,20 @@ mod tests {
         assert_eq!(render("@id done, @id.", "x", "PRT-1"), "PRT-1 done, PRT-1.");
         assert_eq!(render("Cost $1 for @id", "x", "A$2"), "Cost $1 for A$2");
         assert_eq!(render("", "  a   b ", "x"), "a b");
+    }
+
+    #[test]
+    fn a_step_can_name_one_file() {
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let log = SourceInfo {
+            workload: server_workload(a, "/var/log/app"),
+            pod: "/var/log/app/x.log".into(),
+            ..Default::default()
+        };
+        assert!(reads(&server_workload(a, "/var/log/app"), &log));
+        assert!(reads(&server_workload(a, "/var/log/app/x.log"), &log));
+        assert!(!reads(&server_workload(a, "/var/log/app/y.log"), &log));
+        assert!(!reads(&server_workload(b, "/var/log/app/x.log"), &log));
     }
 
     #[test]

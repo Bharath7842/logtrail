@@ -50,6 +50,7 @@ function Screen() {
   const user = useUser();
   const admin = user.role === "admin";
   const [servers, setServers] = React.useState<(Server & { mine?: boolean })[]>([]);
+  const [editing, setEditing] = React.useState<Server | null>(null);
   const [kind, setKind] = React.useState("ssh");
   const [auth, setAuth] = React.useState("password");
   const [tried, setTried] = React.useState<Tried | null>(null);
@@ -80,6 +81,13 @@ function Screen() {
     setTried(null);
     // Checked first; saved only when every check passes.
     act("connect", async () => {
+      if (editing) {
+        const t = await api<Tried & { projects: string[] }>(`/servers/${editing.id}`, "PUT", body);
+        setTried(t);
+        if (!t.connected) return "Not saved. Fix the failed check below and press Save changes again.";
+        edit(null);
+        return `Saved "${d.name}".` + (t.projects.length ? ` These projects use a log folder you removed or renamed; open them and pick the folder again: ${t.projects.join(", ")}.` : "");
+      }
       const t = await api<Tried>("/servers/try", "POST", body);
       setTried(t);
       if (!t.connected) return "Not saved. Fix the failed check below and press Connect again.";
@@ -89,16 +97,27 @@ function Screen() {
     });
   }
 
+  function edit(s: Server | null) {
+    setEditing(s);
+    setKind(s?.kind ?? "ssh");
+    setAuth(s?.auth || "password");
+    setTried(null); setTests(null); setError(""); setMessage("");
+    if (s) window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  // The saved password or key can stay while the way to sign in is the same.
+  const keepSecret = !!editing && auth === (editing.auth || "password");
+
   return (
     <>
       <Notice strong>{error}</Notice>
       <Notice>{message}</Notice>
       <div className="grid gap-5 xl:grid-cols-[minmax(0,26rem)_1fr]">
         <Card>
-          <CardTitle>Add a server</CardTitle>
-          <form onSubmit={connect} className="flex flex-col gap-3" key={kind}>
+          <CardTitle>{editing ? `Edit ${editing.name}` : "Add a server"}</CardTitle>
+          <form onSubmit={connect} className="flex flex-col gap-3" key={editing?.id ?? kind}>
             <p className="text-sm">Any Linux server you can reach with SSH. logtrail searches the log files on the server and brings back only the lines with the ID.</p>
-            {admin && (
+            {admin && !editing && (
               <Label>Where the logs are
                 <Select value={kind} onChange={(e) => { setKind(e.target.value); setTried(null); }}>
                   <option value="ssh">On a Linux server, over SSH</option>
@@ -106,14 +125,14 @@ function Screen() {
                 </Select>
               </Label>
             )}
-            <Label>Name<Input name="name" required placeholder="Orders VM" /></Label>
+            <Label>Name<Input name="name" required defaultValue={editing?.name} placeholder="Orders VM" /></Label>
             {kind === "ssh" && (
               <>
                 <div className="grid grid-cols-[1fr_6rem] gap-2">
-                  <Label>Host<Input name="host" required placeholder="10.0.0.12" /></Label>
-                  <Label>Port<Input name="port" type="number" defaultValue={22} /></Label>
+                  <Label>Host<Input name="host" required defaultValue={editing?.host} placeholder="10.0.0.12" /></Label>
+                  <Label>Port<Input name="port" type="number" defaultValue={editing?.port ?? 22} /></Label>
                 </div>
-                <Label>User<Input name="username" required autoComplete="off" placeholder="logtrail" /></Label>
+                <Label>User<Input name="username" required defaultValue={editing?.username} autoComplete="off" placeholder="logtrail" /></Label>
                 <Label>Sign in with
                   <Select value={auth} onChange={(e) => { setAuth(e.target.value); setTried(null); }} data-testid="auth">
                     <option value="password">Password</option>
@@ -122,13 +141,13 @@ function Screen() {
                 </Label>
                 {auth === "password" ? (
                   <Label>Password
-                    <Input name="password" type="password" required autoComplete="new-password" />
+                    <Input name="password" type="password" required={!keepSecret} placeholder={keepSecret ? "Leave empty to keep the saved one" : ""} autoComplete="new-password" />
                     <span className="text-xs font-normal text-muted-foreground">Stored encrypted. Only logtrail uses it, to sign in to this server.</span>
                   </Label>
                 ) : (
                   <>
                     <Label>Private key
-                      <Textarea name="private_key" required className="font-mono text-xs" spellCheck={false} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" />
+                      <Textarea name="private_key" required={!keepSecret} className="font-mono text-xs" spellCheck={false} placeholder={keepSecret ? "Leave empty to keep the saved key" : "-----BEGIN OPENSSH PRIVATE KEY-----"} />
                       <span className="text-xs font-normal text-muted-foreground">The private key file (not the .pub one). Stored encrypted.</span>
                     </Label>
                     <Label>Passphrase (if the key has one)
@@ -139,10 +158,10 @@ function Screen() {
               </>
             )}
             <Label>Log folders, one per line
-              <Textarea name="log_paths" required className="font-mono text-xs" spellCheck={false} placeholder={"/var/log/order-service/*.log\n/opt/payment/logs"} />
+              <Textarea name="log_paths" required defaultValue={editing?.log_paths.join("\n")} className="font-mono text-xs" spellCheck={false} placeholder={"/var/log/order-service/*.log\n/opt/payment/logs"} />
               <span className="text-xs font-normal text-muted-foreground">A folder, or a folder with a file pattern. .gz files are searched too.</span>
             </Label>
-            <Label>Time zone of the log times<Input name="utc_offset" defaultValue="+05:30" placeholder="+05:30" />
+            <Label>Time zone of the log times<Input name="utc_offset" defaultValue={editing?.utc_offset ?? "+05:30"} placeholder="+05:30" />
               <span className="text-xs font-normal text-muted-foreground">Used for log times written without a zone.</span>
             </Label>
             {kind === "ssh" && (
@@ -153,7 +172,9 @@ function Screen() {
                 <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigator.clipboard?.writeText(SETUP[auth])}>Copy commands</Button>
               </details>
             )}
-            <Button type="submit" disabled={busy === "connect"}>{busy === "connect" ? "Checking…" : "Connect"}</Button>
+            {editing && kind === "ssh" && <p className="text-xs text-muted-foreground">If you change the host, port or user, enter the password or key again.</p>}
+            <Button type="submit" disabled={busy === "connect"}>{busy === "connect" ? "Checking…" : editing ? "Save changes" : "Connect"}</Button>
+            {editing && <Button type="button" variant="outline" disabled={busy === "connect"} onClick={() => edit(null)}>Cancel</Button>}
             {tried && <CheckList tried={tried} />}
           </form>
         </Card>
@@ -173,7 +194,8 @@ function Screen() {
                       setTests({ name: s.name, tried: t });
                       return t.connected ? `${s.name} is connected.` : `${s.name} is not connected. See the checks below.`;
                     })}>{busy === s.id ? "Checking…" : "Test"}</Button>
-                    {(admin || s.mine) && <Button size="sm" variant="ghost" onClick={() => confirm(`Delete ${s.name}? Projects that use its log files stop finding them.`) && act("delete", async () => { await api(`/servers/${s.id}`, "DELETE"); return "Deleted."; })}>Delete</Button>}
+                    {(admin || s.mine) && <Button size="sm" variant="ghost" disabled={busy === "connect"} onClick={() => edit(s)}>Edit</Button>}
+                    {(admin || s.mine) && <Button size="sm" variant="ghost" onClick={() => confirm(`Delete ${s.name}? Projects that use its log files stop finding them.`) && act("delete", async () => { await api(`/servers/${s.id}`, "DELETE"); if (editing?.id === s.id) edit(null); return "Deleted."; })}>Delete</Button>}
                   </Td>
                 </tr>
               ))}

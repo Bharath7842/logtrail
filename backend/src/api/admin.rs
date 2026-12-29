@@ -373,17 +373,23 @@ pub async fn try_server(State(state): State<AppState>, user: User, Json(new): Js
     Ok(Json(json!({ "connected": connected, "checks": checks, "files": files })))
 }
 
-pub async fn create_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
-    let s = server_from(&new, &user)?;
+/// The password or key, and the key's passphrase, sealed for the database; '' when there is none.
+fn seal_secrets(state: &AppState, new: &NewServer) -> anyhow::Result<(String, String)> {
     let key = match new.secret() {
         Some(secret) => STANDARD.encode(state.vault.seal(&secret)?),
         None => String::new(),
     };
-    let passphrase = if s.auth == "key" && !new.passphrase.is_empty() {
+    let passphrase = if new.auth == "key" && !new.passphrase.is_empty() {
         STANDARD.encode(state.vault.seal(new.passphrase.as_bytes())?)
     } else {
         String::new()
     };
+    Ok((key, passphrase))
+}
+
+pub async fn create_server(State(state): State<AppState>, user: User, Json(new): Json<NewServer>) -> AppResult<Json<Value>> {
+    let s = server_from(&new, &user)?;
+    let (key, passphrase) = seal_secrets(&state, &new)?;
     let id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO servers (id, name, kind, host, port, username, key_path, key_encrypted, log_paths, utc_offset, owner_id, auth, passphrase_encrypted) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
@@ -417,11 +423,127 @@ async fn may_change_server(state: &AppState, user: &User, id: Uuid) -> AppResult
     }
 }
 
+/// Whether an edit may go on using the saved password or key. It may not when the server it would be sent to,
+/// or the user, changes: an admin could otherwise point another user's server at a machine that records it.
+fn keeps_secret(old: &server::Server, new: &NewServer) -> bool {
+    old.auth == new.auth && old.host == new.host.trim() && old.port == new.port.unwrap_or(22) && old.username == new.username.trim()
+}
+
+/// Checks the edited server like Connect does and saves it only when every check passes.
+/// An empty password or key means "keep the saved one".
+pub async fn update_server(
+    State(state): State<AppState>,
+    user: User,
+    Path(id): Path<Uuid>,
+    Json(mut new): Json<NewServer>,
+) -> AppResult<Json<Value>> {
+    let old = may_change_server(&state, &user, id).await?;
+    if new.kind != old.kind {
+        return Err(AppError::BadRequest("Add a new server to change where the logs are".into()));
+    }
+    if new.kind == "ssh" && new.secret().is_none() {
+        if !keeps_secret(&old, &new) {
+            return Err(AppError::BadRequest(
+                "Enter the password or key again: the host, port, user or way to sign in changed".into(),
+            ));
+        }
+        let saved = String::from_utf8(state.server_key(&old)?.unwrap_or_default()).map_err(anyhow::Error::from)?;
+        if new.auth == "key" {
+            new.private_key = saved;
+            if new.passphrase.is_empty() {
+                new.passphrase = state.server_passphrase(&old)?.unwrap_or_default();
+            }
+        } else {
+            new.password = saved;
+        }
+    }
+    let s = server_from(&new, &user)?;
+    let passphrase = (s.auth == "key" && !new.passphrase.is_empty()).then(|| new.passphrase.clone());
+    let (connected, checks, files) = server_checks(&state, &s, new.secret(), passphrase)
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    let mut projects = Vec::new();
+    if connected {
+        let (key, passphrase) = seal_secrets(&state, &new)?;
+        sqlx::query(
+            "UPDATE servers SET name = $1, host = $2, port = $3, username = $4, key_encrypted = $5, log_paths = $6, utc_offset = $7, auth = $8, passphrase_encrypted = $9 WHERE id = $10",
+        )
+        .bind(&s.name)
+        .bind(&s.host)
+        .bind(i64::from(s.port))
+        .bind(&s.username)
+        .bind(key)
+        .bind(serde_json::to_string(&s.log_paths).map_err(anyhow::Error::from)?)
+        .bind(&s.utc_offset)
+        .bind(&s.auth)
+        .bind(passphrase)
+        .bind(id.to_string())
+        .execute(&state.db)
+        .await?;
+        audit(&state.db, &user.username, "edit server", &format!("{} {}", s.name, s.log_paths.join(" "))).await;
+        // Steps name a log folder by its path, so a removed folder leaves them without files.
+        projects = crate::project::all(&state.db)
+            .await?
+            .into_iter()
+            .filter(|p| p.visible_to(&user))
+            .filter(|p| p.servers().iter().any(|(sid, paths)| *sid == id && paths.iter().any(|x| !s.covers(x))))
+            .map(|p| p.name)
+            .collect();
+    }
+    Ok(Json(json!({ "connected": connected, "checks": checks, "files": files, "projects": projects })))
+}
+
 pub async fn delete_server(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Value>> {
     let s = may_change_server(&state, &user, id).await?;
     sqlx::query("DELETE FROM servers WHERE id = $1").bind(id.to_string()).execute(&state.db).await?;
     audit(&state.db, &user.username, "delete server", &s.name).await;
     Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+pub struct FindFiles {
+    /// One of the server's configured log paths.
+    path: String,
+    /// Only the files with this text in them; empty lists every file.
+    #[serde(default)]
+    text: String,
+}
+
+/// The files of one log path, for picking project steps. Only lists and reads; nothing on the server changes.
+pub async fn server_files(
+    State(state): State<AppState>,
+    user: User,
+    Path(id): Path<Uuid>,
+    Json(find): Json<FindFiles>,
+) -> AppResult<Json<Value>> {
+    if !user.can_server(id) {
+        return Err(AppError::Forbidden);
+    }
+    let mut server = server::find(&state.db, id).await?.ok_or(AppError::NotFound)?;
+    if !server.log_paths.contains(&find.path) {
+        return Err(AppError::BadRequest(format!("{} is not one of {}'s log paths", find.path, server.name)));
+    }
+    server.log_paths = vec![find.path];
+    one_line(&find.text, "text")?;
+    let bad = |e: anyhow::Error| AppError::BadRequest(format!("{e:#}"));
+    let (key, passphrase) = (state.server_key(&server)?, state.server_passphrase(&server)?);
+    let session = Session::open(&server, key, passphrase, &state.config.data_dir).await.map_err(bad)?;
+    let (files, warnings) = session.files(None).await.map_err(bad)?;
+    let mut files: Vec<String> = files.into_iter().map(|(f, _)| f).collect();
+    let total = files.len();
+    let text = find.text.trim();
+    if !text.is_empty() {
+        let query = server::GrepQuery {
+            values: vec![text.to_string()],
+            regex: false,
+            ignore_case: true,
+            before: 0,
+            after: 0,
+        };
+        files = session.all_with_match(&files, &query).await.map_err(bad)?;
+        files.sort();
+    }
+    Ok(Json(json!({ "files": files, "total": total, "warnings": warnings })))
 }
 
 /// Runs Connect's checks again on a saved server.

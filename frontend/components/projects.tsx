@@ -147,6 +147,71 @@ function ImportDialog({ workloads, labels, current, onImport, onClose }: { workl
   );
 }
 
+const SHOWN_FILES = 200;
+const MAX_STEPS = 300;
+
+/** The log files of one server folder: search them, keep the ones that matter and make steps of only those.
+ *  Dropping a file here takes it off this list; nothing on the server is changed. */
+function FilePicker({ folder, have, room, onAdd, onClose }: { folder: { workload: string; server: string; path: string }; have: Set<string>; room: number; onAdd: (paths: string[]) => void; onClose: () => void }) {
+  const [files, setFiles] = React.useState<string[]>([]);
+  const [total, setTotal] = React.useState(0);
+  const [name, setName] = React.useState("");
+  const [text, setText] = React.useState("");
+  const [inside, setInside] = React.useState("");
+  const [busy, setBusy] = React.useState(true);
+  const [error, setError] = React.useState("");
+  const id = serverStep(folder.workload)!.id;
+  const load = React.useCallback(async (wanted: string) => {
+    setBusy(true); setError("");
+    try {
+      const r = await api<{ files: string[]; total: number; warnings: string[] }>(`/servers/${id}/files`, "POST", { path: folder.path, text: wanted });
+      setFiles(r.files); setTotal(r.total); setInside(wanted); setError(r.warnings.join(" "));
+    } catch (e: any) {
+      setError(e.message);
+    }
+    setBusy(false);
+  }, [id, folder.path]);
+  React.useEffect(() => { load(""); }, [load]);
+
+  const words = name.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = files.filter((f) => words.every((w) => f.toLowerCase().includes(w)));
+  const fresh = shown.filter((f) => !have.has(`server:${id}:${f}`));
+  return (
+    <div className="mt-2 rounded-lg border bg-background p-3" data-testid="file-picker">
+      <div className="mb-2 flex items-center gap-2 text-sm">
+        <span className="min-w-0 flex-1 break-all"><b>{folder.server}</b> <span className="font-mono text-xs">{folder.path}</span></span>
+        <Button type="button" variant="ghost" size="icon" aria-label="Close the file list" onClick={onClose}><X /></Button>
+      </div>
+      <div className="flex flex-wrap items-end gap-2">
+        <Label className="min-w-48 flex-1">File name has<Input value={name} onChange={(e) => setName(e.target.value)} placeholder="order" /></Label>
+        <form className="flex min-w-64 flex-1 items-end gap-2" onSubmit={(e) => { e.preventDefault(); load(text.trim()); }}>
+          <Label className="flex-1">Text or ID inside the log<Input value={text} onChange={(e) => setText(e.target.value)} placeholder="any text" /></Label>
+          <Button type="submit" variant="outline" disabled={busy}><Search /> {busy ? "Searching…" : "Search logs"}</Button>
+        </form>
+      </div>
+      <Notice strong>{error}</Notice>
+      <p className="mt-2 text-sm" data-testid="file-count">{busy ? "Reading the server…" : <><b>{shown.length}</b> of {total} log files{inside && <> have <b>{inside}</b> in them</>}</>}</p>
+      {!busy && shown.length > 0 && (
+        <ul className="mt-1 max-h-60 overflow-auto rounded-md border text-xs">
+          {shown.slice(0, SHOWN_FILES).map((f) => (
+            <li key={f} className="flex items-center gap-2 border-b px-2 py-0.5 last:border-b-0">
+              <span className="min-w-0 flex-1 font-mono break-all">{f}</span>
+              {have.has(`server:${id}:${f}`) && <span className="text-muted-foreground">already a step</span>}
+              <Button type="button" variant="ghost" size="icon" aria-label={`Take ${f} off the list`} title="Take off this list (the file stays on the server)" onClick={() => setFiles(files.filter((x) => x !== f))}><X /></Button>
+            </li>
+          ))}
+          {shown.length > SHOWN_FILES && <li className="px-2 py-1 text-muted-foreground">and {shown.length - SHOWN_FILES} more; search to narrow the list</li>}
+        </ul>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" disabled={busy || !fresh.length || fresh.length > room} onClick={() => onAdd(fresh)} data-testid="add-files"><Plus /> Add only these {fresh.length} as steps</Button>
+        <span className="text-xs text-muted-foreground">{fresh.length > room ? `A project can have ${MAX_STEPS} steps; search to narrow the list. ` : ""}Read only: files on the server are never changed or deleted.</span>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">A step for one file does not follow it when it is renamed by log rotation. For logs that rotate, tick the whole folder instead.</p>
+    </div>
+  );
+}
+
 export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Project; clusters: Cluster[]; onSaved: (id: string) => void; onDeleted: () => void; onClose: () => void }) {
   const [draft, setDraft] = React.useState<Omit<Project, "pods"> & { pods: Step[] }>({ ...project, pods: project.pods.map(keyed) });
   const [message, setMessage] = React.useState("");
@@ -171,6 +236,20 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
     if (!draft.cluster_id) return;
     api<string[]>(`/cluster/namespaces?cluster_id=${draft.cluster_id}`).then(setNamespaces).catch(() => {});
   }, [draft.cluster_id]);
+
+  /** The folder whose files are being picked. */
+  const [picking, setPicking] = React.useState("");
+  const picked = folders.find((f) => f.workload === picking);
+
+  /** Steps for only these files; the step for their whole folder goes, unless something was written in it. */
+  function addFiles(folder: string, paths: string[]) {
+    const { id } = serverStep(folder)!;
+    const kept = draft.pods.filter((p) => p.workload !== folder || p.script || p.line_has || p.name);
+    setPods([...kept, ...paths.map((path) => keyed({ workload: `server:${id}:${path}`, name: "", script: "", line_has: "" }))]);
+    setTicked(ticked.filter((w) => w !== folder));
+    setPicking("");
+    setMessage(`${paths.length} log file(s) added as steps. Write a script for each, then save.`);
+  }
 
   const [importing, setImporting] = React.useState(false);
 
@@ -281,13 +360,17 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
           <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><ServerIcon className="size-3.5" /> Log folders on servers: tick the ones this request goes through</div>
           <div className="flex flex-wrap gap-x-4 gap-y-1">
             {folders.map((f) => (
-              <label key={f.workload} className="flex cursor-pointer items-center gap-1.5 text-sm">
+              <div key={f.workload} className="flex items-center gap-1.5">
+              <label className="flex cursor-pointer items-center gap-1.5 text-sm">
                 <input type="checkbox" className="size-4 accent-foreground" checked={ticked.includes(f.workload)}
                   onChange={(e) => setTicked(e.target.checked ? [...ticked, f.workload] : ticked.filter((w) => w !== f.workload))} />
                 <span>{f.server}</span><span className="font-mono text-xs text-muted-foreground">{f.path}</span>
               </label>
+              <Button type="button" size="sm" variant="ghost" aria-expanded={picking === f.workload} onClick={() => setPicking(picking === f.workload ? "" : f.workload)}><Search /> Search files</Button>
+              </div>
             ))}
           </div>
+          {picked && <FilePicker key={picked.workload} folder={picked} have={new Set(draft.pods.map((p) => p.workload))} room={MAX_STEPS - draft.pods.length} onAdd={(paths) => addFiles(picked.workload, paths)} onClose={() => setPicking("")} />}
         </div>
       )}
       <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -407,7 +490,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
                 </>
               )}
               <Button type="submit" disabled={busy || !value.trim() || !time}><Search /> {busy ? "Searching…" : "Search"}</Button>
-              <Button variant="outline" onClick={onEdit}><Pencil /> Edit pod order</Button>
+              <Button variant="outline" onClick={onEdit}><Pencil /> {project.pods.some((p) => serverStep(p.workload)) ? "Edit pod/log" : "Edit pod order"}</Button>
               <Button variant="ghost" onClick={() => setOptions(!options)} aria-expanded={options}><SlidersHorizontal /> Options</Button>
             </>
           )}

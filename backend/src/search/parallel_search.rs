@@ -19,6 +19,7 @@ use futures::stream::{self, StreamExt};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{Api, LogParams};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::Arc;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use tokio_util::sync::CancellationToken;
@@ -223,7 +224,8 @@ async fn server_results(
         files.retain(|(f, _)| wanted.contains(f));
     }
     if let Some(paths) = &target.paths {
-        files.retain(|(_, from)| paths.contains(from));
+        // A step names a whole log path or one file in it.
+        files.retain(|(f, from)| paths.contains(from) || paths.contains(f));
     }
     let offset = parse_offset(&server.utc_offset).context("server time zone is invalid")?;
     // grep on the server sends back only the lines with the ID and the lines around them.
@@ -235,12 +237,26 @@ async fn server_results(
         before: plan.before,
         after: plan.after,
     });
+    // With many files, first ask which ones have the ID, many files per connection; the rest are not opened.
+    let mut wanted: Option<HashSet<String>> = None;
+    if let Some(q) = query.as_ref().filter(|_| files.len() > 4) {
+        let names: Vec<String> = files.iter().map(|(f, _)| f.clone()).collect();
+        wanted = tokio::select! {
+            _ = plan.cancel.cancelled() => Some(HashSet::new()),
+            r = session.all_with_match(&names, q) => Some(r?.into_iter().collect()),
+        };
+    }
+    let wanted = wanted.as_ref();
     // A few files at a time per server, to stay gentle on it.
     let results = stream::iter(files)
         .map(|(file, from)| {
             let (plan, session, info, query) = (plan.clone(), &session, info(&file, &from), query.as_ref());
             async move {
                 let mut scanner = Scanner::new(plan.clone(), offset).for_service(&file);
+                if wanted.is_some_and(|w| !w.contains(&file)) {
+                    let cancelled = plan.cancel.is_cancelled().then(|| "search cancelled".to_string());
+                    return scanner.finish(info, &[], cancelled);
+                }
                 let work = async {
                     let mut stream = match query {
                         Some(q) => session.grep(&file, q).await?,
