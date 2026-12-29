@@ -14,7 +14,7 @@ export default function Login() {
     setError("");
     try {
       await api("/auth/login", "POST", { username: form.get("username"), password: form.get("password") });
-      window.location.href = "/trace/";
+      window.location.href = "/projects/";
     } catch (err: any) {
       setError(err.message);
       setBusy(false);

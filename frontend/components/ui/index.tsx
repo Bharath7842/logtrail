@@ -105,10 +105,10 @@ export function TabsTrigger({ className, ...props }: React.ComponentProps<typeof
 }
 export const TabsContent = TabsPrimitive.Content;
 
-export function Table({ children }: { children: React.ReactNode }) {
+export function Table({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <div className="w-full overflow-x-auto">
-      <table className="w-full text-sm">{children}</table>
+      <table className={cn("w-full text-sm", className)}>{children}</table>
     </div>
   );
 }

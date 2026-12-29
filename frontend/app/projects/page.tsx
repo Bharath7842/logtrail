@@ -150,21 +150,35 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
   );
 }
 
-function SearchBox({ project }: { project: Project }) {
+/** The one row on top: project, ID, time, search and setup. */
+function SearchBox({ projects, chosen, choose, onEdit, onNew }: { projects: Project[]; chosen: string; choose: (id: string) => void; onEdit: () => void; onNew: () => void }) {
+  const project = projects.find((p) => p.id === chosen);
   const [value, setValue] = React.useState("");
   const [hours, setHours] = React.useState(24);
+  const [at, setAt] = React.useState("");
+  const [pad, setPad] = React.useState(1);
   const [busy, setBusy] = React.useState(false);
   const [progress, setProgress] = React.useState<Progress | null>(null);
   const [error, setError] = React.useState("");
   const [results, setResults] = React.useState<Results | null>(null);
   const [open, setOpen] = React.useState<number | null>(null);
-  React.useEffect(() => { setResults(null); setError(""); }, [project.id]);
+  React.useEffect(() => { setResults(null); setError(""); }, [chosen]);
+  React.useEffect(() => { setAt(new Date().toISOString().slice(0, 16)); }, []);
+
+  /** hours 0 means "around a time": the UTC date and time plus or minus some hours. */
+  const time = React.useMemo(() => {
+    if (hours) return { last_minutes: hours * 60 };
+    const center = Date.parse(`${at}:00Z`);
+    if (Number.isNaN(center)) return null;
+    return { from: new Date(center - pad * 3600_000).toISOString(), to: new Date(center + pad * 3600_000).toISOString() };
+  }, [hours, at, pad]);
 
   async function run(e: React.FormEvent) {
     e.preventDefault();
+    if (!project || !time) return;
     setBusy(true); setError(""); setResults(null); setOpen(null);
     try {
-      setResults(await runSearch({ value, project_id: project.id, flow: "none", time: { last_minutes: hours * 60 } }, setProgress));
+      setResults(await runSearch({ value: value.trim(), project_id: project.id, flow: "none", time }, setProgress));
     } catch (err: any) {
       setError(err.message);
     }
@@ -172,31 +186,61 @@ function SearchBox({ project }: { project: Project }) {
   }
 
   const lines = results?.project?.lines ?? [];
+  const trace = results?.trace;
   return (
-    <Card>
-      <form onSubmit={run} className="flex flex-wrap items-end gap-2">
-        <Label className="min-w-64 flex-1">ID or text<Input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Transaction ID, request ID or any text" /></Label>
-        <Label>Since
-          <Select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
-            {[1, 6, 24, 72, 168].map((h) => <option key={h} value={h}>{h < 24 ? `${h} hour${h > 1 ? "s" : ""}` : `${h / 24} day${h > 24 ? "s" : ""}`} ago</option>)}
-          </Select>
-        </Label>
-        <Button type="submit" disabled={busy || !value.trim()}><Search /> {busy ? "Searching…" : "Search"}</Button>
-      </form>
-      {progress && <p className="mt-2 text-sm text-muted-foreground">{progress.done} of {progress.total} logs read, {progress.matches} lines found</p>}
+    <>
+      <Card className="p-4">
+        <form onSubmit={run} className="flex flex-wrap items-end gap-2" data-testid="search-row">
+          {projects.length > 0 && (
+            <Label className="w-52">Project
+              <Select value={chosen} onChange={(e) => choose(e.target.value)}>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </Select>
+            </Label>
+          )}
+          {project && (
+            <>
+              <Label className="min-w-56 flex-1">ID or text<Input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Transaction ID, request ID or any text" /></Label>
+              <Label className="w-40">Time
+                <Select value={hours} onChange={(e) => setHours(Number(e.target.value))}>
+                  {[1, 6, 24, 72, 168].map((h) => <option key={h} value={h}>{h < 24 ? `${h} hour${h > 1 ? "s" : ""}` : `${h / 24} day${h > 24 ? "s" : ""}`} ago</option>)}
+                  <option value={0}>Around a time</option>
+                </Select>
+              </Label>
+              {!hours && (
+                <>
+                  <Label className="w-52">Date and time (UTC)<Input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} /></Label>
+                  <Label className="w-24">± hours<Input type="number" min={1} max={168} value={pad} onChange={(e) => setPad(Math.min(168, Math.max(1, Number(e.target.value))))} /></Label>
+                </>
+              )}
+              <Button type="submit" disabled={busy || !value.trim() || !time}><Search /> {busy ? "Searching…" : "Search"}</Button>
+              <Button variant="outline" onClick={onEdit}><Pencil /> Edit setup</Button>
+            </>
+          )}
+          <Button variant="outline" onClick={onNew}><Plus /> New project</Button>
+        </form>
+        {progress && <p className="mt-2 text-sm text-muted-foreground">{progress.done} of {progress.total} logs read, {progress.matches} lines found</p>}
+      </Card>
       <Notice strong>{error}</Notice>
       {results && (
-        <div className="mt-4 flex flex-col gap-1" data-testid="project-result">
+        <Card className="flex min-w-0 flex-col gap-1" data-testid="project-result">
+          {trace && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+              <span className="font-medium">Status</span>
+              <Badge variant={trace.level === "error" ? "default" : "outline"} className="text-sm" data-testid="project-status">{trace.status}</Badge>
+              <Link className="ml-auto text-xs text-muted-foreground underline" href={`/search/?result=${results.id}`}>Full results</Link>
+            </div>
+          )}
           {results.warnings.map((w) => <Notice key={w}>{w}</Notice>)}
           {lines.map((l, i) => (
-            <div key={i} className="rounded-md border">
+            <div key={i} className="min-w-0 rounded-md border">
               <button onClick={() => setOpen(open === i ? null : i)} disabled={!l.found} aria-expanded={open === i} data-testid="project-line"
-                className={cn("grid w-full grid-cols-[1rem_2rem_minmax(8rem,12rem)_1fr_auto] items-center gap-2 p-2 text-left text-sm", l.found && "cursor-pointer hover:bg-muted", !l.found && "text-muted-foreground")}>
+                className={cn("grid w-full grid-cols-[1rem_1.5rem_minmax(5rem,11rem)_minmax(0,1fr)_auto] items-center gap-2 p-2 text-left text-sm", l.found && "cursor-pointer hover:bg-muted", !l.found && "text-muted-foreground")}>
                 <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === i && "rotate-90", !l.found && "invisible")} />
                 <span className="font-semibold">{i + 1}</span>
-                <span className="truncate font-medium">{l.name}</span>
-                <span className={cn("break-words", l.error && "font-semibold")}>{l.found ? l.text : "not found"}</span>
-                <span className="flex items-center gap-2 font-mono text-xs">
+                <span className="truncate font-medium" title={l.name}>{l.name}</span>
+                <span className={cn("min-w-0 [overflow-wrap:anywhere]", l.error && "font-semibold")}>{l.found ? l.text : "not found"}</span>
+                <span className="flex items-center gap-2 font-mono text-xs whitespace-nowrap">
                   {clock(l.timestamp)}
                   {l.error && <Badge>error</Badge>}
                   {l.count > 1 && <Badge variant="muted">{l.count} lines</Badge>}
@@ -209,9 +253,9 @@ function SearchBox({ project }: { project: Project }) {
               )}
             </div>
           ))}
-        </div>
+        </Card>
       )}
-    </Card>
+    </>
   );
 }
 
@@ -245,15 +289,7 @@ function Screen() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        {!!projects?.length && (
-          <Select className="w-auto min-w-56" value={chosen} onChange={(e) => setChosen(e.target.value)} aria-label="Project">
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </Select>
-        )}
-        {project && <Button variant="outline" onClick={() => setEditing("edit")}><Pencil /> Edit setup</Button>}
-        <Button variant="outline" onClick={() => setEditing("new")}><Plus /> New project</Button>
-      </div>
+      {projects && <SearchBox projects={projects} chosen={chosen} choose={setChosen} onEdit={() => setEditing("edit")} onNew={() => setEditing("new")} />}
       <Notice strong>{error}</Notice>
       {projects && !projects.length && (
         <Card>
@@ -266,7 +302,6 @@ function Screen() {
           </ol>
         </Card>
       )}
-      {project && <SearchBox project={project} />}
       {editing && (
         <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 md:p-10" onMouseDown={(e) => e.target === e.currentTarget && setEditing(null)}>
           <Setup project={editing === "edit" && project ? project : fresh} clusters={clusters}

@@ -1,5 +1,5 @@
 "use client";
-import { Boxes, FolderKanban, ChevronDown, Cloud, FlaskConical, History, KeyRound, LogOut, Replace, Route, Search, Server, Shield, Workflow } from "lucide-react";
+import { Boxes, FolderKanban, ChevronDown, Cloud, FlaskConical, History, KeyRound, LogOut, Replace, Search, Shield, Workflow } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import * as React from "react";
@@ -13,10 +13,8 @@ export const useUser = () => React.useContext(UserContext)!;
 
 const MAIN = [
   { href: "/projects/", label: "Projects", icon: FolderKanban },
-  { href: "/trace/", label: "Trace", icon: Route },
   { href: "/flows/", label: "Flows", icon: Workflow },
   { href: "/connections/", label: "Clusters", icon: Cloud },
-  { href: "/servers/", label: "Servers", icon: Server },
   { href: "/history/", label: "History", icon: History },
 ];
 const MORE = [

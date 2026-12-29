@@ -3,7 +3,7 @@ import * as React from "react";
 
 export default function Home() {
   React.useEffect(() => {
-    window.location.replace("/trace/");
+    window.location.replace("/projects/");
   }, []);
   return null;
 }
