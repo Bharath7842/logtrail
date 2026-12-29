@@ -153,7 +153,7 @@ and writes `logtrail-steps.json`:
   { "pod": "order-service", "line_has": "ORDER_CREATED", "script": "Order @id created", "name": "Created" } ] }
 ```
 
-**Import JSON** fills the steps from that file. It tidies what it reads: pod names match with or without namespace,
+**Import JSON** opens a pop-up where you upload that file or paste its text. It checks the JSON as you go and previews every step (OK, tidied, skipped or duplicate, and why); **Import** fills the steps once at least one is valid. It tidies what it reads: pod names match with or without namespace,
 kind or the pod's hash suffix, `{id}`, `{{transactionId}}`, `${ID}` and the like become `@id`, `any line` means an
 empty **Line has**, a `step` number sets the order, and repeated steps are dropped. Steps for pods that aren't in the
 cluster are skipped and listed. Check the steps, then **Save project**.

@@ -52,7 +52,9 @@ const pick = (o: Record<string, unknown>, keys: string[]) => {
   return "";
 };
 
-export type Imported = { steps: ProjectPod[]; skipped: string[]; fixed: number };
+/** What happened to one step of the file, for the preview. */
+export type Row = { pod: string; matched: string | null; line_has: string; script: string; status: "ok" | "tidied" | "skipped" | "duplicate"; notes: string[] };
+export type Imported = { steps: ProjectPod[]; skipped: string[]; fixed: number; rows: Row[] };
 
 /** Turns the JSON (an object with "steps", or a bare list) into steps for the pods that exist. */
 export function importSteps(input: unknown, workloads: string[]): Imported {
@@ -66,6 +68,7 @@ export function importSteps(input: unknown, workloads: string[]): Imported {
   if (rows.every(({ item }) => Number.isFinite(order(item)))) rows.sort((a, b) => order(a.item) - order(b.item) || a.i - b.i);
 
   const steps: ProjectPod[] = [];
+  const rows_: Row[] = [];
   const skipped: string[] = [];
   const seen = new Set<string>();
   let fixed = 0;
@@ -74,19 +77,32 @@ export function importSteps(input: unknown, workloads: string[]): Imported {
     const workload = matchPod(pod, workloads);
     if (!workload) {
       skipped.push(pod || "(no pod name)");
+      rows_.push({ pod, matched: null, line_has: pick(item, ["linehas", "line", "contains", "match", "keyword", "pattern", "event"]), script: pick(item, ["script", "sentence", "message", "text", "description"]), status: "skipped",
+        notes: [pod ? (workloads.some((w) => podKey(w).includes(podKey(pod)) || podKey(pod).includes(podKey(w))) ? "fits more than one pod" : "no such pod in this cluster") : "no pod name"] });
       continue;
     }
     const rawScript = pick(item, ["script", "sentence", "message", "text", "description"]);
     const rawLine = pick(item, ["linehas", "line", "contains", "match", "keyword", "pattern", "event"]);
     const script = fixScript(rawScript);
     const line_has = fixLineHas(rawLine);
-    if (short(workload) !== pod.trim() && workload !== pod.trim() || script !== rawScript.trim() || line_has !== rawLine.trim()) fixed++;
+    const notes: string[] = [];
+    if (short(workload) !== pod.trim() && workload !== pod.trim()) notes.push(`pod matched to ${short(workload)}`);
+    if (script !== rawScript.trim()) notes.push("placeholder changed to @id");
+    if (line_has !== rawLine.trim()) notes.push(line_has ? "Line has tidied" : "any line");
+    if (!script) notes.push(`no script: shows "Reached" and the step`);
+    else if (!/@(id|search)\b/i.test(script)) notes.push("script has no @id");
+    const tidied = notes.some((n) => !n.startsWith("no script") && !n.startsWith("script has"));
+    if (tidied) fixed++;
     const key = `${workload}\u0000${line_has.toLowerCase()}\u0000${script}`;
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      rows_.push({ pod, matched: short(workload), line_has, script, status: "duplicate", notes: ["same as an earlier step"] });
+      continue;
+    }
     seen.add(key);
+    rows_.push({ pod, matched: short(workload), line_has, script, status: tidied ? "tidied" : "ok", notes });
     steps.push({ workload, name: pick(item, ["name", "label", "title", "step_name", "stepname"]).trim(), line_has, script });
   }
-  return { steps: steps.slice(0, 100), skipped, fixed };
+  return { steps: steps.slice(0, 100), skipped, fixed, rows: rows_ };
 }
 
 /** The skill (or prompt) for Claude Code: what logtrail needs and how to find it in the code. */

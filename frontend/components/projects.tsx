@@ -5,9 +5,10 @@ import { CSS } from "@dnd-kit/utilities";
 import { ChevronRight, CopyPlus, FileDown, FileUp, GripVertical, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { Shell } from "@/components/shell";
 import { ResultsView } from "@/components/results";
-import { Badge, Button, Card, CardTitle, CheckRow, Input, Label, Notice, Select } from "@/components/ui";
+import { Badge, Button, Card, CardTitle, CheckRow, Input, Label, Notice, Select, Table, Td, Textarea, Th } from "@/components/ui";
 import { api } from "@/lib/api";
 import { runSearch } from "@/lib/search";
 import { importSteps, skillMarkdown } from "@/lib/steps";
@@ -50,6 +51,94 @@ function PodRow({ pod, n, change, copy, remove }: { pod: Step; n: number; change
   );
 }
 
+const EXAMPLE = `{
+  "version": 1,
+  "steps": [
+    { "pod": "order-service", "line_has": "ORDER_CREATED", "script": "Order @id created", "name": "Created" }
+  ]
+}`;
+const ROW_BADGE = { ok: "success", tidied: "default", skipped: "danger", duplicate: "muted" } as const;
+
+/** Paste or upload a logtrail-steps.json; it is checked as it changes, and only valid steps can be imported. */
+function ImportDialog({ workloads, current, onImport, onClose }: { workloads: () => Promise<string[]>; current: number; onImport: (steps: ProjectPod[], note: string) => void; onClose: () => void }) {
+  const [text, setText] = React.useState("");
+  const [known, setKnown] = React.useState<string[] | null>(null);
+  const [loadError, setLoadError] = React.useState("");
+  const file = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => { workloads().then(setKnown).catch((e) => setLoadError(`Could not read the cluster's pods: ${e.message}`)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const check = React.useMemo(() => {
+    if (!text.trim() || !known) return null;
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch (e: any) {
+      return { error: `This is not valid JSON: ${e.message}` };
+    }
+    try {
+      return { result: importSteps(json, known) };
+    } catch (e: any) {
+      return { error: e.message as string };
+    }
+  }, [text, known]);
+  const result = check && "result" in check ? check.result : null;
+  const ready = result?.steps.length ?? 0;
+
+  function confirmImport() {
+    if (!result || !ready) return;
+    if (current && !confirm(`Replace the current steps with ${ready} imported step(s)?`)) return;
+    const skipped = result.rows.filter((r) => r.status === "skipped").length;
+    onImport(result.steps, [`${ready} step(s) imported. Check them, then save.`, skipped && `${skipped} skipped.`].filter(Boolean).join(" "));
+  }
+
+  // Drawn at the page's top level, so the setup pop-up around it can't clip it.
+  return createPortal(
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/40 p-4 md:p-10" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <Card className="w-full max-w-4xl" role="dialog" aria-modal="true" aria-label="Import steps" data-testid="import-dialog">
+        <div className="mb-3 flex items-center">
+          <CardTitle className="mb-0 flex-1">Import steps from JSON</CardTitle>
+          <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X /></Button>
+        </div>
+        <p className="mb-3 text-sm text-muted-foreground">Paste the <b>logtrail-steps.json</b> that the skill wrote, or upload the file. It is checked as you go, and pod names are matched to this cluster's pods.</p>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => file.current?.click()}><FileUp /> Upload file</Button>
+          <input ref={file} type="file" accept=".json,application/json" className="hidden" data-testid="import-file"
+            onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) setText(await f.text()); }} />
+          {text && <Button size="sm" variant="ghost" onClick={() => setText("")}>Clear</Button>}
+          <span className="ml-auto text-xs text-muted-foreground">{known ? `${known.length} pods in this cluster` : loadError ? "" : "Reading the cluster's pods…"}</span>
+        </div>
+        <Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={EXAMPLE} spellCheck={false} className="h-48 font-mono text-xs" data-testid="import-text" />
+        <Notice strong>{loadError || (check && "error" in check ? check.error : "")}</Notice>
+        {result && (
+          <div className="mt-3" data-testid="import-preview">
+            <Table className="table-fixed">
+              <colgroup><col className="w-8" /><col className="w-40" /><col className="w-36" /><col /><col className="w-48" /></colgroup>
+              <thead><tr><Th>#</Th><Th>Pod</Th><Th>Line has</Th><Th>Script</Th><Th>Check</Th></tr></thead>
+              <tbody>
+                {result.rows.map((r, i) => (
+                  <tr key={i} className={cn(r.status === "skipped" && "text-muted-foreground", r.status === "duplicate" && "text-muted-foreground line-through")}>
+                    <Td className="text-xs">{i + 1}</Td>
+                    <Td className="truncate font-mono text-xs" title={r.pod}>{r.matched ?? r.pod ?? "-"}</Td>
+                    <Td className="truncate font-mono text-xs" title={r.line_has}>{r.line_has || <span className="text-muted-foreground">any line</span>}</Td>
+                    <Td className="text-xs [overflow-wrap:anywhere]">{r.script || <span className="text-muted-foreground">(none)</span>}</Td>
+                    <Td className="text-xs"><Badge variant={ROW_BADGE[r.status]}>{r.status === "ok" ? "OK" : r.status}</Badge> <span className="text-muted-foreground">{r.notes.join("; ")}</span></Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        )}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <Button onClick={confirmImport} disabled={!ready} data-testid="import-confirm"><FileUp /> {ready ? `Import ${ready} step(s)` : "Import"}</Button>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          {result && <span className="text-sm text-muted-foreground">{ready} ready{result.rows.some((r) => r.status === "skipped") ? `, ${result.rows.filter((r) => r.status === "skipped").length} skipped` : ""}</span>}
+        </div>
+      </Card>
+    </div>,
+    document.body,
+  );
+}
+
 export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Project; clusters: Cluster[]; onSaved: (id: string) => void; onDeleted: () => void; onClose: () => void }) {
   const [draft, setDraft] = React.useState<Omit<Project, "pods"> & { pods: Step[] }>({ ...project, pods: project.pods.map(keyed) });
   const [message, setMessage] = React.useState("");
@@ -66,7 +155,7 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
     api<string[]>(`/cluster/namespaces?cluster_id=${draft.cluster_id}`).then(setNamespaces).catch(() => {});
   }, [draft.cluster_id]);
 
-  const file = React.useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = React.useState(false);
 
   /** The workloads of the chosen cluster and namespace, plus any already in the list. */
   async function workloads(): Promise<string[]> {
@@ -93,20 +182,11 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
     }
   }
 
-  /** Fills the steps from a logtrail-steps.json, matching its pod names to this cluster's pods. */
-  async function importFile(f: File) {
-    setMessage("");
-    try {
-      let json: unknown;
-      try { json = JSON.parse(await f.text()); } catch { throw new Error(`${f.name} is not valid JSON.`); }
-      const { steps, skipped, fixed } = importSteps(json, await workloads());
-      if (!steps.length) throw new Error(`No step in ${f.name} matches a pod of this cluster${skipped.length ? ` (not found: ${skipped.join(", ")})` : ""}.`);
-      if (draft.pods.some((p) => p.script || p.line_has) && !confirm(`Replace the ${draft.pods.length} current steps with ${steps.length} from ${f.name}?`)) return;
-      setPods(steps.map(keyed));
-      setMessage([`${steps.length} step(s) imported from ${f.name}. Check them, then save.`, fixed && `${fixed} tidied (pod names or placeholders).`, skipped.length && `Skipped, no such pod here: ${skipped.join(", ")}.`].filter(Boolean).join(" "));
-    } catch (e: any) {
-      setMessage(e.message);
-    }
+  /** Puts the steps from the import pop-up in place of the current ones. */
+  function applyImported(steps: ProjectPod[], note: string) {
+    setPods(steps.map(keyed));
+    setImporting(false);
+    setMessage(note);
   }
 
   /** Adds every pod of the cluster that is not in the list yet, at the end. */
@@ -150,6 +230,7 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
 
   return (
     <Card className="w-full max-w-5xl" role="dialog" aria-modal="true" aria-label="Project setup">
+      {importing && <ImportDialog workloads={workloads} current={draft.pods.filter((p) => p.script || p.line_has).length} onImport={applyImported} onClose={() => setImporting(false)} />}
       <div className="mb-3 flex items-center">
         <CardTitle className="mb-0 flex-1">{project.id ? `Setup: ${project.name}` : "New project"}</CardTitle>
         <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X /></Button>
@@ -175,8 +256,7 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <span className="flex-1 text-sm font-semibold">2. Pods and steps</span>
         <Button size="sm" variant="outline" onClick={downloadSkill} disabled={!draft.cluster_id} title="An .md file for Claude Code that writes logtrail-steps.json from your code" data-testid="download-skill"><FileDown /> Download skill</Button>
-        <Button size="sm" variant="outline" onClick={() => file.current?.click()} disabled={!draft.cluster_id} data-testid="import-json"><FileUp /> Import JSON</Button>
-        <input ref={file} type="file" accept=".json,application/json" className="hidden" data-testid="import-file" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) importFile(f); }} />
+        <Button size="sm" variant="outline" onClick={() => setImporting(true)} disabled={!draft.cluster_id} data-testid="import-json"><FileUp /> Import JSON</Button>
       </div>
       {message && <p className="mt-2 animate-rise rounded-lg bg-muted px-3 py-2 text-sm" data-testid="setup-message">{message}</p>}
       <p className="mt-1 text-xs text-muted-foreground">
