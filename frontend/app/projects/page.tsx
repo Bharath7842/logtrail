@@ -18,15 +18,12 @@ function PodRow({ pod, n, change, remove }: { pod: ProjectPod; n: number; change
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: pod.workload });
   return (
     <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition }} data-testid="project-pod"
-      className={cn("grid items-center gap-2 rounded-lg border bg-background p-2 md:grid-cols-[auto_2rem_minmax(10rem,1fr)_minmax(14rem,2fr)_auto]", isDragging && "relative z-10 shadow-lg")}>
+      className={cn("grid grid-cols-[auto_1.5rem_minmax(8rem,1fr)_minmax(12rem,2fr)_auto] items-center gap-2 rounded-lg border bg-background p-2", isDragging && "relative z-10 shadow-lg")}>
       <button {...attributes} {...listeners} aria-label={`Move ${short(pod.workload)}`} className="cursor-grab touch-none text-muted-foreground active:cursor-grabbing">
         <GripVertical className="size-4" />
       </button>
       <span className="text-sm font-semibold">{n}</span>
-      <div className="min-w-0">
-        <Input aria-label="Name" placeholder={short(pod.workload)} value={pod.name} onChange={(e) => change({ name: e.target.value })} />
-        <div className="mt-1 truncate text-xs text-muted-foreground" title={pod.workload}>{pod.workload}</div>
-      </div>
+      <Input aria-label="Name" title={pod.workload} placeholder={short(pod.workload)} value={pod.name} onChange={(e) => change({ name: e.target.value })} />
       <Input aria-label="Script" placeholder="Port request @portid received" value={pod.script} onChange={(e) => change({ script: e.target.value })} />
       <Button variant="ghost" size="icon" aria-label={`Remove ${short(pod.workload)}`} onClick={remove}><X /></Button>
     </div>
@@ -101,7 +98,12 @@ function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Pr
       </p>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={dragEnd}>
         <SortableContext items={draft.pods.map((p) => p.workload)} strategy={verticalListSortingStrategy}>
-          <div className="mt-3 flex flex-col gap-2">
+          {draft.pods.length > 0 && (
+            <div className="mt-3 grid grid-cols-[auto_1.5rem_minmax(8rem,1fr)_minmax(12rem,2fr)_auto] gap-2 px-2 text-xs font-medium text-muted-foreground">
+              <span className="w-4" /><span>#</span><span>Pod</span><span>Script</span><span className="w-9" />
+            </div>
+          )}
+          <div className="mt-1 flex flex-col gap-2">
             {draft.pods.map((p, i) => (
               <PodRow key={p.workload} pod={p} n={i + 1}
                 change={(patch) => setPods(draft.pods.map((x) => (x.workload === p.workload ? { ...x, ...patch } : x)))}
