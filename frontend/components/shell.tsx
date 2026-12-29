@@ -1,5 +1,5 @@
 "use client";
-import { Boxes, FolderKanban, Cloud, History, KeyRound, LogOut, Replace, Route, Search, Shield, Workflow } from "lucide-react";
+import { Boxes, FolderKanban, Cloud, History, KeyRound, LogOut, Replace, Route, Shield, Workflow } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import * as React from "react";
@@ -16,7 +16,6 @@ const MAIN = [
   { href: "/projects/", label: "Projects", icon: FolderKanban },
   { href: "/connections/", label: "Clusters", icon: Cloud },
   { href: "/history/", label: "History", icon: History },
-  { href: "/search/", label: "Advanced search", icon: Search },
   { href: "/pods/", label: "Pods", icon: Boxes },
   { href: "/rules/", label: "Rules", icon: Replace },
   { href: "/admin/", label: "Users", icon: Shield, admin: true },
@@ -42,7 +41,7 @@ export function Shell({ title, children }: { title: string; children: React.Reac
   return (
     <UserContext.Provider value={user}>
       <div className="flex min-h-screen flex-col md:flex-row">
-        <aside className="flex shrink-0 flex-wrap items-center gap-1 border-b p-3 md:sticky md:top-0 md:h-screen md:w-52 md:flex-col md:flex-nowrap md:items-stretch md:border-r md:border-b-0">
+        <aside className="flex shrink-0 flex-wrap items-center gap-1 border-b p-3 md:sticky md:top-0 md:h-screen md:w-44 md:flex-col md:flex-nowrap md:items-stretch md:border-r md:border-b-0">
           <div className="mr-4 px-2 text-lg font-bold tracking-tight md:mb-4">logtrail</div>
           {MAIN.filter((n) => !n.admin || user.role === "admin").map(link)}
           <div className="ml-auto flex items-center gap-2 md:mt-auto md:ml-0">
@@ -52,9 +51,9 @@ export function Shell({ title, children }: { title: string; children: React.Reac
             </Button>
           </div>
         </aside>
-        <main className="min-w-0 flex-1 p-4 md:p-8">
-          <h1 className="mb-5 text-2xl font-semibold tracking-tight">{title}</h1>
-          <div className="flex flex-col gap-5">{children}</div>
+        <main className="min-w-0 flex-1 p-3 md:px-6 md:py-5">
+          <h1 className="mb-3 text-xl font-semibold tracking-tight">{title}</h1>
+          <div className="flex flex-col gap-3">{children}</div>
         </main>
       </div>
     </UserContext.Provider>

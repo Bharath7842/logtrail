@@ -88,7 +88,7 @@ function SourceDetail({ source, searched, onClose }: { source: Source; searched:
         </div>
       )}
       {!source.blocks.length && <p className="text-sm text-muted-foreground">No matching lines in this log.</p>}
-      <div ref={box} className="max-h-[65vh] overflow-auto rounded-md border font-mono text-xs leading-5">
+      <div ref={box} className="max-h-[75vh] overflow-auto rounded-md border font-mono text-xs leading-5">
         {source.blocks.map((block, i) => (
           <React.Fragment key={i}>
             {i > 0 && <div className="border-y bg-muted px-3 text-muted-foreground">⋯</div>}

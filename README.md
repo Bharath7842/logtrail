@@ -82,6 +82,8 @@ kubectl -n logtrail rollout restart deployment/logtrail && kubectl -n logtrail r
 2. Press **Search**. You get a status (such as "error seen in mnp-donor-operator") and one row per step in your
    order, with the script's sentence; open a row to see its log lines. **Edit setup** changes the project's pods and scripts.
 3. With no project yet, Trace offers **New project**.
+4. **All lines** shows every matching log line by pod, with downloads (TXT, JSON, CSV). **Options** sets the match
+   (whole ID, part of text, regular expression), upper and lower case, and earlier container runs.
 
 ### AWS profiles from your machine
 

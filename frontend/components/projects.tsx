@@ -2,11 +2,12 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowRight, ChevronRight, CopyPlus, GripVertical, Pencil, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ArrowRight, ChevronRight, CopyPlus, GripVertical, Pencil, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { Shell } from "@/components/shell";
-import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select } from "@/components/ui";
+import { ResultsView } from "@/components/results";
+import { Badge, Button, Card, CardTitle, CheckRow, Input, Label, Notice, Select } from "@/components/ui";
 import { api } from "@/lib/api";
 import { runSearch } from "@/lib/search";
 import type { Cluster, Pod, Progress, Project, ProjectPod, Results } from "@/lib/types";
@@ -151,7 +152,7 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
 }
 
 /** The one row on top: project, ID, time, search and setup. */
-export function SearchBox({ projects, chosen, choose, onEdit, onNew }: { projects: Project[]; chosen: string; choose: (id: string) => void; onEdit: () => void; onNew?: () => void }) {
+export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { projects: Project[]; chosen: string; choose: (id: string) => void; onEdit: () => void; onNew?: () => void; saved?: Results | null }) {
   const project = projects.find((p) => p.id === chosen);
   const [value, setValue] = React.useState("");
   const [hours, setHours] = React.useState(24);
@@ -162,7 +163,13 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew }: { project
   const [error, setError] = React.useState("");
   const [results, setResults] = React.useState<Results | null>(null);
   const [open, setOpen] = React.useState<number | null>(null);
+  const [options, setOptions] = React.useState(false);
+  const [mode, setMode] = React.useState("exact");
+  const [caseSensitive, setCaseSensitive] = React.useState(false);
+  const [previous, setPrevious] = React.useState(false);
+  const [tab, setTab] = React.useState<"steps" | "all">("steps");
   React.useEffect(() => { setResults(null); setError(""); }, [chosen]);
+  React.useEffect(() => { if (saved) { setResults(saved); setValue(saved.searched.join(" ")); setTab(saved.project ? "steps" : "all"); } }, [saved]);
   React.useEffect(() => { setAt(new Date().toISOString().slice(0, 16)); }, []);
 
   /** hours 0 means "around a time": the UTC date and time plus or minus some hours. */
@@ -176,9 +183,9 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew }: { project
   async function run(e: React.FormEvent) {
     e.preventDefault();
     if (!project || !time) return;
-    setBusy(true); setError(""); setResults(null); setOpen(null);
+    setBusy(true); setError(""); setResults(null); setOpen(null); setTab("steps");
     try {
-      setResults(await runSearch({ value: value.trim(), project_id: project.id, flow: "none", time }, setProgress));
+      setResults(await runSearch({ value: value.trim(), project_id: project.id, flow: "none", time, mode, case_sensitive: caseSensitive, include_previous: previous, before: 10, after: 10 }, setProgress));
     } catch (err: any) {
       setError(err.message);
     }
@@ -198,7 +205,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew }: { project
   }, [lines]);
   return (
     <>
-      <Card className="p-4">
+      <Card className="p-3">
         <form onSubmit={run} className="flex flex-wrap items-end gap-2" data-testid="search-row">
           {projects.length > 0 && (
             <Label className="w-52">Project
@@ -224,18 +231,37 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew }: { project
               )}
               <Button type="submit" disabled={busy || !value.trim() || !time}><Search /> {busy ? "Searching…" : "Search"}</Button>
               <Button variant="outline" onClick={onEdit}><Pencil /> Edit setup</Button>
+              <Button variant="ghost" onClick={() => setOptions(!options)} aria-expanded={options}><SlidersHorizontal /> Options</Button>
             </>
           )}
           {onNew && <Button variant="outline" onClick={onNew}><Plus /> New project</Button>}
         </form>
+        {options && project && (
+          <div className="mt-3 flex flex-wrap items-end gap-4 border-t pt-3" data-testid="search-options">
+            <Label className="w-48">Match
+              <Select value={mode} onChange={(e) => setMode(e.target.value)}>
+                <option value="exact">Whole ID</option>
+                <option value="partial">Part of text</option>
+                <option value="regex">Regular expression</option>
+              </Select>
+            </Label>
+            <CheckRow label="Match upper and lower case" checked={caseSensitive} onChange={setCaseSensitive} />
+            <CheckRow label="Include earlier container runs" checked={previous} onChange={setPrevious} />
+          </div>
+        )}
         {progress && <p className="mt-2 text-sm text-muted-foreground">{progress.done} of {progress.total} logs read, {progress.matches} lines found</p>}
       </Card>
       <Notice strong>{error}</Notice>
       {results && (
-        <Card className="flex min-w-0 flex-col gap-3" data-testid="project-result">
+        <Card className="flex min-h-[60vh] min-w-0 flex-col gap-3 p-4" data-testid="project-result">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <Badge variant={flow.level === "error" ? "default" : "outline"} className="text-sm" data-testid="project-status">{flow.status}</Badge>
+            {lines.length > 0 && <Badge variant={flow.level === "error" ? "default" : "outline"} className="text-sm" data-testid="project-status">{flow.status}</Badge>}
+            <div className="ml-auto flex rounded-md border p-0.5 text-xs" role="tablist">
+              {lines.length > 0 && <button role="tab" aria-selected={tab === "steps"} onClick={() => setTab("steps")} className={cn("cursor-pointer rounded px-2 py-1", tab === "steps" && "bg-muted font-medium")}>Steps</button>}
+              <button role="tab" aria-selected={tab === "all"} onClick={() => setTab("all")} data-testid="all-lines-tab" className={cn("cursor-pointer rounded px-2 py-1", (tab === "all" || !lines.length) && "bg-muted font-medium")}>All lines ({results.summary.matches})</button>
+            </div>
           </div>
+          {(tab === "all" || !lines.length) ? <ResultsView results={results} /> : <>
           <div className="flex flex-wrap items-center gap-1 text-xs" data-testid="flow-path">
             {lines.map((l, i) => (
               <React.Fragment key={i}>
@@ -263,13 +289,14 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew }: { project
                   </span>
                 </button>
                 {open === i && l.found && (
-                  <div className="mx-2 mb-2 max-h-72 overflow-auto rounded-md bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
+                  <div className="mx-2 mb-2 max-h-[50vh] overflow-auto rounded-md bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
                     {l.matches.map((x, k) => <div key={k}>{clock(x.timestamp)} {x.text}</div>)}
                   </div>
                 )}
               </li>
             ))}
           </ol>
+          </>}
         </Card>
       )}
     </>
