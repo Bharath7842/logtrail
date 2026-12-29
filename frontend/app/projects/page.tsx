@@ -2,7 +2,7 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical, Plus, RefreshCw, Search, X } from "lucide-react";
+import { GripVertical, Pencil, Plus, RefreshCw, Search, X } from "lucide-react";
 import * as React from "react";
 import { Shell } from "@/components/shell";
 import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select } from "@/components/ui";
@@ -33,7 +33,7 @@ function PodRow({ pod, n, change, remove }: { pod: ProjectPod; n: number; change
   );
 }
 
-function Setup({ project, clusters, onSaved, onDeleted }: { project: Project; clusters: Cluster[]; onSaved: (id: string) => void; onDeleted: () => void }) {
+function Setup({ project, clusters, onSaved, onDeleted, onClose }: { project: Project; clusters: Cluster[]; onSaved: (id: string) => void; onDeleted: () => void; onClose: () => void }) {
   const [draft, setDraft] = React.useState<Project>(project);
   const [message, setMessage] = React.useState("");
   const [busy, setBusy] = React.useState(false);
@@ -68,7 +68,6 @@ function Setup({ project, clusters, onSaved, onDeleted }: { project: Project; cl
   async function save() {
     try {
       const r = project.id ? await api(`/projects/${project.id}`, "PUT", draft) : await api("/projects", "POST", draft);
-      setMessage("Saved. Every search in this project uses this order and these scripts.");
       onSaved(project.id || r.id);
     } catch (e: any) {
       setMessage(e.message);
@@ -81,8 +80,11 @@ function Setup({ project, clusters, onSaved, onDeleted }: { project: Project; cl
   }
 
   return (
-    <Card>
-      <CardTitle>{project.id ? "Setup" : "New project"}</CardTitle>
+    <Card className="w-full max-w-5xl" role="dialog" aria-modal="true" aria-label="Project setup">
+      <div className="mb-3 flex items-center">
+        <CardTitle className="mb-0 flex-1">{project.id ? `Setup: ${project.name}` : "New project"}</CardTitle>
+        <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X /></Button>
+      </div>
       <div className="flex flex-wrap items-end gap-2">
         <Label>Name<Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="MNP porting" /></Label>
         <Label>Cluster
@@ -111,6 +113,7 @@ function Setup({ project, clusters, onSaved, onDeleted }: { project: Project; cl
       {!draft.pods.length && <p className="mt-3 text-sm text-muted-foreground">Press Get pods to list the pods of the cluster.</p>}
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <Button onClick={save} disabled={!draft.name.trim() || !draft.pods.length}>Save project</Button>
+        <Button variant="outline" onClick={onClose}>Cancel</Button>
         {project.id && <Button variant="ghost" onClick={remove}>Delete</Button>}
         {message && <span className="text-sm">{message}</span>}
       </div>
@@ -186,37 +189,53 @@ function SearchBox({ project }: { project: Project }) {
 
 function Screen() {
   const [clusters, setClusters] = React.useState<Cluster[]>([]);
-  const [projects, setProjects] = React.useState<Project[]>([]);
+  const [projects, setProjects] = React.useState<Project[] | null>(null);
   const [chosen, setChosen] = React.useState<string>("");
+  const [editing, setEditing] = React.useState<"edit" | "new" | null>(null);
   const [error, setError] = React.useState("");
 
   const load = React.useCallback(async (pick?: string) => {
     try {
       const [c, p] = await Promise.all([api<Cluster[]>("/clusters"), api<Project[]>("/projects")]);
       setClusters(c); setProjects(p);
-      setChosen((now) => pick ?? (now || p[0]?.id || "new"));
+      setChosen((now) => (pick && p.some((x) => x.id === pick) ? pick : p.some((x) => x.id === now) ? now : p[0]?.id ?? ""));
     } catch (e: any) {
       setError(e.message);
     }
   }, []);
   React.useEffect(() => { load(); }, [load]);
 
+  React.useEffect(() => {
+    if (!editing) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setEditing(null);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [editing]);
+
   const fresh = React.useMemo<Project>(() => ({ name: "", cluster_id: clusters[0]?.id ?? "", pods: [] }), [clusters]);
-  const project = projects.find((p) => p.id === chosen);
+  const project = projects?.find((p) => p.id === chosen);
 
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Select className="w-auto min-w-56" value={chosen} onChange={(e) => setChosen(e.target.value)} aria-label="Project">
-          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          {chosen === "new" && <option value="new">New project</option>}
-        </Select>
-        <Button variant="outline" onClick={() => setChosen("new")}><Plus /> New project</Button>
+        {!!projects?.length && (
+          <Select className="w-auto min-w-56" value={chosen} onChange={(e) => setChosen(e.target.value)} aria-label="Project">
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </Select>
+        )}
+        {project && <Button variant="outline" onClick={() => setEditing("edit")}><Pencil /> Edit setup</Button>}
+        <Button variant="outline" onClick={() => setEditing("new")}><Plus /> New project</Button>
       </div>
       <Notice strong>{error}</Notice>
+      {projects && !projects.length && <Notice>No projects yet. Press New project, pick the cluster and press Get pods.</Notice>}
       {project && <SearchBox project={project} />}
-      {(project || chosen === "new") && (
-        <Setup project={project ?? fresh} clusters={clusters} onSaved={(id) => load(id)} onDeleted={() => { setChosen(""); load(); }} />
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 md:p-10" onMouseDown={(e) => e.target === e.currentTarget && setEditing(null)}>
+          <Setup project={editing === "edit" && project ? project : fresh} clusters={clusters}
+            onClose={() => setEditing(null)}
+            onSaved={(id) => { setEditing(null); load(id); }}
+            onDeleted={() => { setEditing(null); load(); }} />
+        </div>
       )}
     </>
   );
