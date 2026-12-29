@@ -24,7 +24,7 @@ random one and prints it once in its log.)
    every check passes. The page shows the kubectl commands that make the token.
 2. **Projects**: **New project**, pick the cluster and namespace, **Get pods**, keep the pods you need, put them in
    order and write a script for each step.
-3. Search any ID in the project.
+3. **Trace**: pick the project and search any ID. **Edit setup** there changes its pods and scripts.
 
 ### Users
 
@@ -197,7 +197,7 @@ the only new thing on the cloud is the network path to the endpoint.
 2. In logtrail, open **Clusters**, paste the three values and press **Connect**. Every check should pass.
 3. **Projects** > **New project**: pick that cluster, namespace `kcpoc`, press **Get pods**, keep the five `mnp-*`
    pods in porting order and write a script per step.
-4. Submit a porting in the Keycloak POC and search its porting ID in the project.
+4. Submit a porting in the Keycloak POC and search its porting ID on the **Trace** page.
 
 **With the built-in kind cluster.** `scripts/mock-cluster.sh` (needs Docker, [kind](https://kind.sigs.k8s.io) and
 kubectl) makes a cluster named `logtrail-mock` with MNP sample pods in `dev` and `qa`, a read-only service account
