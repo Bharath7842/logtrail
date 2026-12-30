@@ -2,7 +2,7 @@
 use crate::cloud::{Connection, SECRET_KEYS};
 use crate::configuration::pod_config::{self, PodConfiguration, SearchConfiguration};
 use crate::error::{AppError, AppResult};
-use crate::kubernetes::{connection, discovery};
+use crate::kubernetes::{connection, discovery, health};
 use crate::masking::mask;
 use crate::state::{AppState, User};
 use crate::storage::database::{audit, now_text, parse_id};
@@ -239,6 +239,17 @@ pub async fn nodes(State(state): State<AppState>, user: User, Query(q): Query<Cl
     Ok(Json(discovery::nodes(&client).await?))
 }
 
+/// Pods, nodes, workloads and the rest, read from the cluster now. Nothing is stored.
+pub async fn cluster_health(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<health::ClusterHealth>> {
+    allow(&user, id)?;
+    let bad = |e: anyhow::Error| AppError::BadRequest(mask(&format!("{e:#}")).into_owned());
+    let (client, cluster) = state.cluster_client(id).await.map_err(bad)?;
+    let only = user.namespaces_within(&[])?;
+    let health = health::read(&client, only.as_deref()).await.map_err(bad)?;
+    audit(&state.db, &user.username, "check cluster health", &cluster.name).await;
+    Ok(Json(health))
+}
+
 pub async fn node_pools(State(state): State<AppState>, user: User, Query(q): Query<ClusterQuery>) -> AppResult<Json<Value>> {
     allow(&user, q.cluster_id)?;
     let (conn, cluster) = state.cluster_parts(q.cluster_id).await?;
@@ -251,7 +262,7 @@ pub async fn namespaces(State(state): State<AppState>, user: User, Query(q): Que
         return Ok(Json(mine));
     }
     let (client, _) = state.cluster_client(q.cluster_id).await?;
-    Ok(Json(discovery::namespaces(&client).await?))
+    Ok(Json(discovery::namespaces(&client).await.map_err(anyhow::Error::from)?))
 }
 
 /// The live inventory, joined with the saved display names and order.

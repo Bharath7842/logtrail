@@ -94,7 +94,7 @@ pub struct Health {
     pub problems: Vec<Problem>,
 }
 
-fn percent(part: u64, whole: u64) -> f64 {
+pub fn percent(part: u64, whole: u64) -> f64 {
     if whole == 0 {
         return 0.0;
     }
@@ -209,7 +209,7 @@ fn disks(lines: &[&str]) -> Vec<Disk> {
     disks
 }
 
-fn over(value: f64, warning: f64, critical: f64) -> Level {
+pub fn over(value: f64, warning: f64, critical: f64) -> Level {
     match value {
         v if v >= critical => Level::Critical,
         v if v >= warning => Level::Warning,

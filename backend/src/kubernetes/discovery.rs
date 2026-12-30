@@ -53,6 +53,31 @@ fn workload(pod: &Pod, namespace: &str, name: &str) -> String {
     format!("{namespace}/{kind}/{base}")
 }
 
+/// (container, reason) when one can't start or keeps stopping. The pod's phase hides this: it still says "Running".
+pub fn trouble(pod: &Pod) -> Option<(String, String)> {
+    const STUCK: [&str; 8] = [
+        "CrashLoopBackOff",
+        "ImagePullBackOff",
+        "ErrImagePull",
+        "ErrImageNeverPull",
+        "InvalidImageName",
+        "CreateContainerConfigError",
+        "CreateContainerError",
+        "RunContainerError",
+    ];
+    let status = pod.status.as_ref().filter(|s| matches!(s.phase.as_deref(), Some("Running" | "Pending")))?;
+    let restarts = pod.spec.as_ref().and_then(|s| s.restart_policy.as_deref()) != Some("Never");
+    let all = status.init_container_statuses.iter().flatten().chain(status.container_statuses.iter().flatten());
+    all.filter_map(|c| {
+        let state = c.state.as_ref()?;
+        let waiting = state.waiting.as_ref().and_then(|w| w.reason.as_deref()).filter(|r| STUCK.contains(r));
+        // Between two crashes, before Kubernetes starts it again.
+        let stopped = || state.terminated.as_ref().filter(|t| restarts && t.exit_code != 0).map(|t| t.reason.as_deref().unwrap_or("Error"));
+        Some((c.name.clone(), waiting.or_else(stopped)?.to_string()))
+    })
+    .next()
+}
+
 pub fn pod_info(pod: &Pod) -> PodInfo {
     let namespace = pod.metadata.namespace.clone().unwrap_or_default();
     let name = pod.metadata.name.clone().unwrap_or_default();
@@ -87,6 +112,8 @@ pub fn pod_info(pod: &Pod) -> PodInfo {
         node: pod.spec.as_ref().and_then(|s| s.node_name.clone()).unwrap_or_default(),
         status: if pod.metadata.deletion_timestamp.is_some() {
             "Terminating".into()
+        } else if let Some((_, reason)) = trouble(pod) {
+            reason
         } else {
             status.and_then(|s| s.phase.clone()).unwrap_or_default()
         },
@@ -98,7 +125,7 @@ pub fn pod_info(pod: &Pod) -> PodInfo {
     }
 }
 
-pub async fn namespaces(client: &Client) -> anyhow::Result<Vec<String>> {
+pub async fn namespaces(client: &Client) -> kube::Result<Vec<String>> {
     let list = Api::<Namespace>::all(client.clone()).list(&ListParams::default()).await?;
     Ok(list.items.into_iter().filter_map(|n| n.metadata.name).collect())
 }

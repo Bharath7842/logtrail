@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { ClusterHealth, ROLE } from "@/components/cluster-health";
 import { Shell, useUser } from "@/components/shell";
 import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select, Table, Td, Textarea, Th } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -58,7 +59,7 @@ const PROVIDERS: Record<string, { name: string; region?: string; method?: [strin
 
 /** One-time commands that make a read-only account and print the three values. */
 const SNIPPET = `kubectl create serviceaccount logtrail -n kube-system
-kubectl create clusterrole logtrail-read --verb=get,list,watch --resource=pods,pods/log,namespaces,nodes
+${ROLE}
 kubectl create clusterrolebinding logtrail-read --clusterrole=logtrail-read --serviceaccount=kube-system:logtrail
 kubectl apply -f - <<'YAML'
 apiVersion: v1
@@ -102,6 +103,8 @@ function Screen() {
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState("");
   const [checks, setChecks] = React.useState<{ id: string; list: any[] } | null>(null);
+  const [health, setHealth] = React.useState<Cluster | null>(null);
+  const closeHealth = React.useCallback(() => setHealth(null), []);
   const p = PROVIDERS[provider];
   const chosen = method || p.method?.[0][0];
 
@@ -186,7 +189,7 @@ function Screen() {
               <details className="rounded-md border p-2 text-xs">
                 <summary className="cursor-pointer font-medium">How to get these three values</summary>
                 <p className="mt-2">Run this once with kubectl, signed in to the cluster as an admin. It makes a read-only account
-                  (get, list, watch on pods, pods/log, namespaces, nodes) with a long-lived token, then prints the endpoint, the CA certificate and the token.</p>
+                  (pods and their logs, namespaces, nodes, and for Health also events, workloads, jobs and live CPU and memory) with a long-lived token, then prints the endpoint, the CA certificate and the token.</p>
                 <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[11px] leading-4">{SNIPPET}</pre>
                 <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigator.clipboard?.writeText(SNIPPET)}>Copy commands</Button>
               </details>
@@ -227,7 +230,8 @@ function Screen() {
                   <tr key={c.id}>
                     <Td>{c.cluster_name}</Td><Td>{c.connection}</Td>
                     <Td><Badge variant={c.connection_status === "connected" ? "success" : c.connection_status === "failed" ? "danger" : "muted"}>{c.connection_status === "discovered" ? "not tested" : c.connection_status}</Badge></Td>
-                    <Td className="text-right">
+                    <Td className="text-right whitespace-nowrap">
+                      <Button size="sm" variant="outline" className="mr-1" onClick={() => setHealth(c)}>Health</Button>
                       <Button size="sm" variant="outline" disabled={busy === c.id} onClick={() => act(c.id, async () => {
                         const r = await api("/cluster/test-connection", "POST", { cluster_id: c.id });
                         setChecks({ id: c.cluster_name, list: r.checks });
@@ -249,6 +253,7 @@ function Screen() {
           </Card>
         </div>
       </div>
+      {health && <ClusterHealth cluster={health} onClose={closeHealth} />}
     </>
   );
 }

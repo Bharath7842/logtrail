@@ -17,6 +17,22 @@ export type Health = {
   problems: { level: Level; about: "cpu" | "memory" | "load" | "service" | "disk"; text: string }[];
 };
 
+export type PodCounts = { total: number; running: number; not_ready: number; pending: number; failed: number; completed: number; stopping: number };
+/** CPU in cores or memory in KB. */
+type Room = { total: number; used: number | null; reserved: number | null };
+type Share = { live: boolean; amount: number; total: number; percent: number; level: Level };
+/** One reading of a cluster. null means it could not be read, and not_read says why. */
+export type ClusterHealth = {
+  checked_at: string; version: string | null; pods: PodCounts; namespaces: { name: string; pods: PodCounts }[];
+  nodes: { name: string; ready: boolean; cordoned: boolean; version: string; level: Level; cpu: Room; memory: Room; pods: number | null; max_pods: number }[] | null;
+  cpu: Share | null; memory: Share | null; workloads: { kind: string; total: number; ok: number; off: number }[];
+  busiest: { namespace: string; name: string; cpu_cores: number; memory_kb: number }[] | null;
+  restarts: { namespace: string; pod: string; container: string; restarts: number; reason: string; at: string }[];
+  warnings: { about: string; reason: string; message: string; count: number; at: string }[] | null;
+  no_memory_limit: string[]; no_probe: string[]; not_read: { what: string; why: string; permission: boolean }[];
+  level: Level; problems: { level: Level; about: string; text: string }[]; more_problems: number;
+};
+
 export type Detection = { classification: string; severity: string; rule: string };
 export type Line = { line_no: number; timestamp: string | null; original: string; display: string; is_match: boolean; matched: string[]; detections: Detection[] };
 export type Status = "ERROR" | "WARNING" | "NO_ERROR_SEEN" | "NOT_SEEN" | "INCOMPLETE";

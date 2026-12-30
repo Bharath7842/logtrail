@@ -216,9 +216,30 @@ fn router() -> Router {
         .route("/api/v1/nodes", get(|| async {
             list("NodeList", ["node-a", "node-b", "node-c"].iter().map(|n| json!({
                 "metadata": {"name": n, "labels": {"eks.amazonaws.com/nodegroup": if *n == "node-c" { "data" } else { "general" }}},
-                "status": {"conditions": [{"type": "Ready", "status": "True"}], "nodeInfo": {"kubeletVersion": "v1.31.0", "architecture":"amd64","bootID":"b","containerRuntimeVersion":"c","kernelVersion":"k","kubeProxyVersion":"p","machineID":"m","operatingSystem":"linux","osImage":"linux","systemUUID":"s"}}
+                "status": {"allocatable": {"cpu": "4", "memory": "16Gi", "pods": "110"}, "conditions": [{"type": "Ready", "status": "True"}], "nodeInfo": {"kubeletVersion": "v1.31.0", "architecture":"amd64","bootID":"b","containerRuntimeVersion":"c","kernelVersion":"k","kubeProxyVersion":"p","machineID":"m","operatingSystem":"linux","osImage":"linux","systemUUID":"s"}}
             })).collect())
         }))
+        .route("/apis/apps/v1/deployments", get(|| async {
+            list("DeploymentList", PODS.iter().map(|p| json!({
+                "metadata": {"namespace": p.0, "name": p.2}, "spec": {"replicas": 1, "selector": {}, "template": {}}, "status": {"readyReplicas": 1}
+            })).collect())
+        }))
+        .route("/apis/apps/v1/statefulsets", get(|| async { list("StatefulSetList", vec![]) }))
+        .route("/apis/apps/v1/daemonsets", get(|| async { list("DaemonSetList", vec![]) }))
+        .route("/apis/batch/v1/jobs", get(|| async { list("JobList", vec![]) }))
+        .route("/apis/batch/v1/cronjobs", get(|| async { list("CronJobList", vec![]) }))
+        .route("/apis/metrics.k8s.io/v1beta1/nodes", get(|| async {
+            list("NodeMetricsList", [("node-a", "900m", "6Gi"), ("node-b", "1400m", "9Gi"), ("node-c", "600m", "5Gi")].iter().map(|(n, cpu, memory)| json!({
+                "metadata": {"name": n}, "usage": {"cpu": cpu, "memory": memory}
+            })).collect())
+        }))
+        .route("/apis/metrics.k8s.io/v1beta1/pods", get(|| async {
+            list("PodMetricsList", PODS.iter().enumerate().map(|(i, p)| json!({
+                "metadata": {"namespace": p.0, "name": p.1},
+                "containers": p.4.iter().map(|c| json!({"name": c, "usage": {"cpu": format!("{}m", 20 + i * 35 % 230), "memory": format!("{}Mi", 180 + i * 97 % 700)}})).collect::<Vec<_>>()
+            })).collect())
+        }))
+        .route("/api/v1/events", get(|| async { list("EventList", vec![]) }))
         .route("/api/v1/pods", get(|Query(q): Query<HashMap<String, String>>| pods(None, q)))
         .route("/api/v1/namespaces/{namespace}/pods", get(|Path(n): Path<String>, Query(q): Query<HashMap<String, String>>| pods(Some(n), q)))
         .route("/api/v1/namespaces/{namespace}/pods/{name}/log", get(log))

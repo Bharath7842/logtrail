@@ -1,6 +1,7 @@
-//! The chats about a search's results and about a server's health.
+//! The chats about a search's results and about the health of a server or a cluster.
 use crate::ai::{self, Chat, EngineInfo, Turn};
 use crate::error::{AppError, AppResult};
+use crate::kubernetes::health::ClusterHealth;
 use crate::sources::{health::Health, server};
 use crate::state::{AppState, User};
 use crate::storage::{database::audit, history};
@@ -88,14 +89,14 @@ pub async fn ask(State(state): State<AppState>, user: User, Path(id): Path<Uuid>
 }
 
 #[derive(Deserialize)]
-pub struct HealthQuestion {
+pub struct HealthQuestion<H> {
     engine: String,
     messages: Vec<Turn>,
     /// The reading on the screen, so that the answer is about the numbers the user sees.
-    health: Health,
+    health: H,
 }
 
-pub async fn ask_health(State(state): State<AppState>, user: User, Path(id): Path<Uuid>, Json(q): Json<HealthQuestion>) -> AppResult<impl IntoResponse> {
+pub async fn ask_health(State(state): State<AppState>, user: User, Path(id): Path<Uuid>, Json(q): Json<HealthQuestion<Health>>) -> AppResult<impl IntoResponse> {
     if !user.can_server(id) {
         return Err(AppError::Forbidden);
     }
@@ -105,6 +106,25 @@ pub async fn ask_health(State(state): State<AppState>, user: User, Path(id): Pat
     let busy = free_place()?;
     audit(&state.db, &user.username, "ask AI", &format!("{}: {}: {question}", q.engine, server.name)).await;
     Ok(stream(busy, |tx| async move {
-        ai::answer_health(&state.config, &engine, &server.name, &q.health, q.messages, &tx).await
+        ai::answer_health(&state.config, &engine, ai::Reading::Server(&server.name, &q.health), q.messages, &tx).await
+    }))
+}
+
+pub async fn ask_cluster_health(
+    State(state): State<AppState>,
+    user: User,
+    Path(id): Path<Uuid>,
+    Json(q): Json<HealthQuestion<ClusterHealth>>,
+) -> AppResult<impl IntoResponse> {
+    if !user.can_cluster(id) {
+        return Err(AppError::Forbidden);
+    }
+    let question = question(&q.messages)?;
+    let (_, cluster) = state.cluster_parts(id).await?;
+    let engine = ai::engine(&state.config, &q.engine).await.map_err(|e| bad(&format!("{e:#}")))?;
+    let busy = free_place()?;
+    audit(&state.db, &user.username, "ask AI", &format!("{}: {}: {question}", q.engine, cluster.name)).await;
+    Ok(stream(busy, |tx| async move {
+        ai::answer_health(&state.config, &engine, ai::Reading::Cluster(&cluster.name, &q.health), q.messages, &tx).await
     }))
 }

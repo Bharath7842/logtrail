@@ -7,13 +7,13 @@ import type { Health, Level, Server } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { Badge, Button, Input, Notice, Tabs, TabsList, TabsTrigger } from "./ui";
 
-const LEVELS = {
+export const LEVELS = {
   ok: { label: "No problems found", badge: "success", icon: CircleCheck, ink: "text-foreground", fill: "bg-foreground", track: "bg-foreground/10" },
   warning: { label: "Needs attention", badge: "warning", icon: TriangleAlert, ink: "text-warning", fill: "bg-warning", track: "bg-warning/15" },
   critical: { label: "Critical", badge: "danger", icon: OctagonAlert, ink: "text-danger", fill: "bg-danger", track: "bg-danger/15" },
 } as const;
 
-function size(kb: number) {
+export function size(kb: number) {
   const [value, unit] = kb >= 1024 ** 3 ? [kb / 1024 ** 3, "TB"] : kb >= 1024 ** 2 ? [kb / 1024 ** 2, "GB"] : [kb / 1024, "MB"];
   return `${value >= 100 || unit === "MB" ? Math.round(value) : value.toFixed(1)} ${unit}`;
 }
@@ -31,7 +31,7 @@ function useFill(percent: number) {
   return Math.min(100, Math.max(0, shown));
 }
 
-function Ring({ percent, level }: { percent: number; level: Level }) {
+export function Ring({ percent, level }: { percent: number; level: Level }) {
   const shown = useFill(percent);
   const round = 2 * Math.PI * 42;
   return (
@@ -45,7 +45,7 @@ function Ring({ percent, level }: { percent: number; level: Level }) {
   );
 }
 
-function Tile({ label, level, detail, children }: { label: string; level: Level; detail: string; children: React.ReactNode }) {
+export function Tile({ label, level, detail, children }: { label: string; level: Level; detail: string; children: React.ReactNode }) {
   const Icon = LEVELS[level].icon;
   return (
     <div className="flex min-w-0 flex-col items-center gap-2 px-2 py-4 text-center" data-testid="health-tile">
@@ -58,9 +58,9 @@ function Tile({ label, level, detail, children }: { label: string; level: Level;
   );
 }
 
-const Missing = () => <span className="text-sm text-muted-foreground">Not available</span>;
+export const Missing = () => <span className="text-sm text-muted-foreground">Not available</span>;
 
-function Bar({ percent, level = "ok" }: { percent: number; level?: Level }) {
+export function Bar({ percent, level = "ok" }: { percent: number; level?: Level }) {
   const shown = useFill(percent);
   return <div className={cn("h-1.5 overflow-hidden rounded-full", LEVELS[level].track)} aria-hidden><div className={cn("h-full rounded-full transition-[width] duration-700 ease-out", LEVELS[level].fill)} style={{ width: `${shown}%` }} /></div>;
 }
@@ -135,10 +135,15 @@ function Processes({ h }: { h: Health }) {
   );
 }
 
+const SHOWN = 8;
 type Message = { role: "user" | "assistant"; content: string };
 
+type Reading = { checked_at: string; level: Level; problems: { level: Level; text: string }[] };
+/** `sent` is what else goes to the model besides the numbers. */
+type Asking = { what: "server" | "cluster"; example: string; sent: string };
+
 /** Explains the reading on the screen, and nothing else. The model runs only when asked. */
-function Explain({ server, health }: { server: Server; health: Health }) {
+function Explain({ path, what, example, sent, health }: Asking & { path: string; health: Reading }) {
   const ai = useEngines();
   const [messages, setMessages] = React.useState<Message[]>([]);
   const [draft, setDraft] = React.useState("");
@@ -156,7 +161,7 @@ function Explain({ server, health }: { server: Server; health: Health }) {
     setDraft(""); setError(""); setBusy(true);
     const abort = (stop.current = new AbortController());
     try {
-      await apiLines(`/servers/${server.id}/health/ask`, { engine: ai.engine, messages: talk, health }, (e) => {
+      await apiLines(`${path}/ask`, { engine: ai.engine, messages: talk, health }, (e) => {
         if (e.text) { answer += e.text; show(); }
       }, abort.signal);
     } catch (e: any) {
@@ -171,7 +176,7 @@ function Explain({ server, health }: { server: Server; health: Health }) {
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="mr-auto flex items-center gap-2 text-sm font-semibold"><Sparkles className="size-4" /> What does this mean?</h3>
         <EnginePicker ai={ai} disabled={busy} className="w-full sm:w-56" />
-        {!messages.length && <Button disabled={!ai.picked?.ready} onClick={() => ask("Explain the health of this server.")}>Explain with AI</Button>}
+        {!messages.length && <Button disabled={!ai.picked?.ready} onClick={() => ask(`Explain the health of this ${what}.`)}>Explain with AI</Button>}
       </div>
       <EngineHelp ai={ai} />
       {messages.length > 0 && (
@@ -184,18 +189,18 @@ function Explain({ server, health }: { server: Server; health: Health }) {
       )}
       <Notice strong>{error || ai.error}</Notice>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); ask(draft); }}>
-        <Input aria-label="Question about this server" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={messages.length ? "Ask a follow-up question" : "Or ask, like: why is memory high?"} />
+        <Input aria-label={`Question about this ${what}`} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={messages.length ? "Ask a follow-up question" : `Or ask, like: ${example}`} />
         {busy ? <Button variant="outline" onClick={() => stop.current?.abort()}><Square /> Stop</Button>
           : <Button type="submit" variant="outline" disabled={!draft.trim() || !ai.picked?.ready}><ArrowUp /> Ask</Button>}
       </form>
-      {ai.picked && <p className="text-xs text-muted-foreground">{ai.picked.local ? "These numbers stay with your own Ollama." : "These numbers and the names of processes, folders and services are sent to Anthropic when you ask."} The AI can&apos;t run anything on the server.</p>}
+      {ai.picked && <p className="text-xs text-muted-foreground">{ai.picked.local ? "These numbers stay with your own Ollama." : `These numbers and ${sent} are sent to Anthropic when you ask.`} The AI can&apos;t run anything on the {what}.</p>}
     </section>
   );
 }
 
-function Loading() {
+function Loading({ what }: { what: string }) {
   return (
-    <div role="status" aria-label="Reading the server" className="flex animate-pulse flex-col gap-5">
+    <div role="status" aria-label={`Reading the ${what}`} className="flex animate-pulse flex-col gap-5">
       <div className="grid grid-cols-2 rounded-xl border sm:grid-cols-4">
         {[0, 1, 2, 3].map((i) => <div key={i} className="flex flex-col items-center gap-3 px-2 py-4"><div className="size-28 rounded-full border-8 border-muted" /><div className="h-3 w-16 rounded bg-muted" /><div className="h-3 w-24 rounded bg-muted" /></div>)}
       </div>
@@ -204,18 +209,21 @@ function Loading() {
   );
 }
 
-/** One server's health in a pop-up, read when it opens and on Refresh. */
-export function ServerHealth({ server, onClose }: { server: Server; onClose: () => void }) {
-  const [health, setHealth] = React.useState<Health | null>(null);
+/** One server's or cluster's health in a pop-up, read when it opens and on Refresh. */
+export function HealthDialog<H extends Reading>({ name, path, reading, facts, onClose, children, ...asking }: Asking & {
+  name: string; path: string; reading: string; facts: (h: H) => (string | false | null)[]; onClose: () => void; children: (h: H) => React.ReactNode;
+}) {
+  const [health, setHealth] = React.useState<H | null>(null);
+  const [all, setAll] = React.useState(false);
   const [busy, setBusy] = React.useState(true);
   const [error, setError] = React.useState("");
   const dialog = React.useRef<HTMLDialogElement>(null);
 
   const load = React.useCallback(async () => {
     setBusy(true); setError("");
-    try { setHealth(await api<Health>(`/servers/${server.id}/health`, "POST")); } catch (e: any) { setError(e.message); }
+    try { setHealth(await api<H>(path, "POST")); } catch (e: any) { setError(e.message); }
     setBusy(false);
-  }, [server.id]);
+  }, [path]);
   React.useEffect(() => { load(); }, [load]);
   // The browser keeps the focus inside, and closing before it goes away gives the focus back to the button.
   React.useLayoutEffect(() => {
@@ -226,18 +234,18 @@ export function ServerHealth({ server, onClose }: { server: Server; onClose: () 
 
   const level = health && LEVELS[health.level];
   return (
-    <dialog ref={dialog} aria-label={`Health of ${server.name}`} data-testid="health"
+    <dialog ref={dialog} aria-label={`Health of ${name}`} data-testid="health"
       className="m-0 h-dvh max-h-none w-screen max-w-none overflow-y-auto overscroll-contain bg-transparent p-3 text-foreground backdrop:bg-black/40 md:p-8"
       onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="mx-auto flex w-full max-w-4xl animate-rise flex-col gap-5 rounded-2xl border bg-background p-4 shadow-xl md:p-6">
         <header className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{server.name}</h2>
+              <h2 className="text-xl font-semibold tracking-tight [overflow-wrap:anywhere]">{name}</h2>
               {level && <Badge variant={level.badge} data-testid="health-level"><level.icon /> {level.label}</Badge>}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
-              {health ? [health.os, health.uptime_seconds !== null && `up ${upFor(health.uptime_seconds)}`, `checked at ${new Date(health.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`].filter(Boolean).join(", ") : busy ? "Reading CPU, memory, disks and processes…" : "Not checked"}
+              {health ? [...facts(health), `checked at ${new Date(health.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`].filter(Boolean).join(", ") : busy ? reading : "Not checked"}
             </p>
           </div>
           <Button variant="outline" size="sm" disabled={busy} onClick={load}><RefreshCw className={cn(busy && "animate-spin")} /><span className="sr-only sm:not-sr-only">{busy ? "Checking…" : "Refresh"}</span></Button>
@@ -245,26 +253,41 @@ export function ServerHealth({ server, onClose }: { server: Server; onClose: () 
         </header>
 
         {error && <Notice strong><span className="flex flex-wrap items-center gap-3"><span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{health && "Could not refresh, so these are the earlier numbers. "}{error}</span><Button size="sm" variant="outline" className="text-foreground" disabled={busy} onClick={load}>Try again</Button></span></Notice>}
-        {!health && busy && <Loading />}
+        {!health && busy && <Loading what={asking.what} />}
         {health && (
           <>
             <div className={cn("flex flex-col gap-5 transition-opacity", busy && "opacity-60")}>
               {health.problems.length > 0 && (
                 <ul className={cn("flex flex-col gap-1.5 rounded-xl border px-4 py-3 text-sm font-medium", health.level === "critical" ? "border-danger/25 bg-danger/5" : "border-warning/25 bg-warning/5")} data-testid="health-problems">
-                  {health.problems.map((p) => {
+                  {(all ? health.problems : health.problems.slice(0, SHOWN)).map((p) => {
                     const { icon: Icon, ink, label } = LEVELS[p.level];
                     return <li key={p.text} className="flex items-start gap-2"><Icon className={cn("mt-0.5 size-4 shrink-0", ink)} aria-label={label} /><span className="[overflow-wrap:anywhere]">{p.text}</span></li>;
                   })}
+                  {health.problems.length > SHOWN && <li><button type="button" aria-expanded={all} className="cursor-pointer text-xs underline underline-offset-4" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${health.problems.length}`}</button></li>}
                 </ul>
               )}
-              <Tiles h={health} />
-              <div className="grid gap-x-10 gap-y-6 sm:grid-cols-2"><Disks h={health} /><Processes h={health} /></div>
+              {children(health)}
             </div>
             {/* A new reading starts a new talk: the old one was about other numbers. */}
-            <Explain key={health.checked_at} server={server} health={health} />
+            <Explain key={health.checked_at} path={path} health={health} {...asking} />
           </>
         )}
       </div>
     </dialog>
+  );
+}
+
+export function ServerHealth({ server, onClose }: { server: Server; onClose: () => void }) {
+  return (
+    <HealthDialog<Health> name={server.name} path={`/servers/${server.id}/health`} reading="Reading CPU, memory, disks and processes…" onClose={onClose}
+      facts={(h) => [h.os, h.uptime_seconds !== null && `up ${upFor(h.uptime_seconds)}`]}
+      what="server" example="why is memory high?" sent="the names of processes, folders and services">
+      {(h) => (
+        <>
+          <Tiles h={h} />
+          <div className="grid gap-x-10 gap-y-6 sm:grid-cols-2"><Disks h={h} /><Processes h={h} /></div>
+        </>
+      )}
+    </HealthDialog>
   );
 }

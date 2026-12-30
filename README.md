@@ -277,7 +277,25 @@ account with a long-lived token and print the three values:
 
 ```bash
 kubectl create serviceaccount logtrail -n kube-system
-kubectl create clusterrole logtrail-read --verb=get,list,watch --resource=pods,pods/log,namespaces,nodes
+kubectl apply -f - <<'YAML'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: logtrail-read
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "namespaces", "nodes", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+YAML
 kubectl create clusterrolebinding logtrail-read --clusterrole=logtrail-read --serviceaccount=kube-system:logtrail
 kubectl apply -f - <<'YAML'
 apiVersion: v1
@@ -294,6 +312,22 @@ kubectl config view --raw --minify -o jsonpath='{.clusters[0].cluster.certificat
 kubectl -n kube-system get secret logtrail-token -o jsonpath='{.data.token}' | base64 -d; echo             # token
 ```
 
+### Cluster health
+
+**Health** on the **Clusters** page shows how a cluster is now: pods by namespace (running, not ready, pending, failed,
+completed), nodes with their CPU and memory, workloads, failed jobs, restarts of the last day and warnings of the last
+hour. It only lists things in the Kubernetes API and stores nothing. A user limited to some namespaces sees only those pods.
+
+Red means a pod that keeps crashing or can't start, a workload with no ready pod, a node that is not ready or is short of
+memory, disk or process IDs, or a node that uses 95% of its CPU or memory. Amber means pods that failed, wait, are not
+ready or restarted in the last hour, a container at 90% of its memory limit, a failed job, or a node that is cordoned,
+uses 85%, or has 90% reserved. Workloads without a memory limit or health probe are listed as advice only.
+
+What can't be read is listed under **Not checked**, never shown as fine. For an account made by an earlier version, run
+only the `kubectl apply` with the `ClusterRole` above again: the token stays the same. Live CPU and memory also need
+[metrics-server](https://github.com/kubernetes-sigs/metrics-server) in the cluster; without it, Health shows what is reserved.
+**Explain with AI** sends the reading, with names and warning messages, to the model you pick, only when you press it.
+
 The other ways, under **Advanced** on the Clusters page (admin only):
 
 | Where | What you enter | Access it needs |
@@ -303,7 +337,8 @@ The other ways, under **Advanced** on the Clusters page (admin only):
 | Google GKE | project ID and a service account key, or workload identity | Kubernetes Engine Viewer, plus `pods/log` |
 | Oracle OKE | compartment, then an API signing key or an OCI config file | use clusters in the compartment |
 
-Inside the cluster the account only needs `get`, `list`, `watch` on `pods`, `pods/log`, `namespaces`, `nodes`
+Inside the cluster the account only needs `get`, `list`, `watch` on `pods`, `pods/log`, `namespaces`, `nodes`; the other
+rules above are for **Health** and are optional
 (see the ClusterRole in `deploy/kubernetes.yaml`). **Test connection** checks sign-in, reachability, permissions
 and really reads a log line; a cluster is not marked connected on cloud sign-in alone.
 

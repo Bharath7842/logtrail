@@ -31,6 +31,8 @@ pub fn router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/cloud/connections/{id}/discover", post(cluster::discover))
         .route("/cluster/test-connection", post(cluster::test_connection))
         .route("/clusters", get(cluster::clusters))
+        .route("/clusters/{id}/health", post(cluster::cluster_health))
+        .route("/clusters/{id}/health/ask", post(ai::ask_cluster_health))
         .route("/cluster/nodes", get(cluster::nodes))
         .route("/cluster/node-pools", get(cluster::node_pools))
         .route("/cluster/namespaces", get(cluster::namespaces))
