@@ -190,7 +190,7 @@ before and after, so large logs are not copied. With many files it first asks wh
 connection, and opens only those (up to 5000 files per server).
 
 Trace looks in every log file of the servers a project uses, not only the ones its steps name, and lists the files
-that have the ID under the steps. Turn that off under **Options** to search only the steps' files. Nothing else runs on the server: it lists files with `find` and reads
+that have the ID under the steps. Matches show as soon as each file is found, while the rest is still searched. Turn that off under **Options** to search only the steps' files. Nothing else runs on the server: it lists files with `find` and reads
 with `grep`, in the configured folders only. The server's host key is remembered on the first connect (in
 `known_hosts` in the data folder) and a changed key is refused.
 
@@ -341,7 +341,8 @@ The compose file listens on your own machine only. Put HTTPS in front before oth
 - A hop with no lines is not proof of failure: the logs may have rotated or the window may be too narrow.
 - Kubernetes keeps only recent container logs (and one previous run). Older logs need a log store such as
   Loki or OpenSearch, which logtrail does not connect to yet.
-- Servers must be Linux or Unix with SSH, `find` and `grep`. Text logs only (`.gz` is unpacked). Wildcards work in
+- Servers must be Linux or Unix with SSH, `find` and `grep`. Text logs only (`.gz` is unpacked). A folder reads only
+  names ending in `.log`, not `app.log.1`, `app.log.swp` or `app.log.bkp`; add a pattern like `/var/log/app/*` for others. Wildcards work in
   file names, not folders. A regular-expression search reads the whole files, since grep's syntax differs.
 - Error detection is rule based. An error near your ID is shown as a warning, not as your transaction failing.
 - Run one copy of the app: search progress is held in memory.

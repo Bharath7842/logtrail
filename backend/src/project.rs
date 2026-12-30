@@ -142,7 +142,7 @@ impl Project {
 pub fn short_name(workload: &str) -> String {
     if let Some((_, path)) = server_step(workload) {
         // The folder and file pattern, like "order/*.log".
-        let parts: Vec<&str> = path.rsplit('/').take(2).collect();
+        let parts: Vec<&str> = path.trim_end_matches('/').rsplit('/').take(2).collect();
         return parts.into_iter().rev().collect::<Vec<_>>().join("/");
     }
     workload.rsplit('/').next().unwrap_or(workload).to_string()

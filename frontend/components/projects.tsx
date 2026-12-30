@@ -7,12 +7,12 @@ import Link from "next/link";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Shell } from "@/components/shell";
-import { ResultsView } from "@/components/results";
+import { LogLine, ResultsView, when } from "@/components/results";
 import { Badge, Button, Card, CardTitle, CheckRow, Input, Label, Notice, Select, Table, Td, Textarea, Th } from "@/components/ui";
-import { api } from "@/lib/api";
+import { api, apiLines } from "@/lib/api";
 import { runSearch } from "@/lib/search";
 import { importSteps, serverStep, skillMarkdown, stepLabel } from "@/lib/steps";
-import type { Cluster, Pod, Progress, Project, ProjectPod, Results, Server } from "@/lib/types";
+import type { Cluster, Hit, Pod, Progress, Project, ProjectPod, Results, Server } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const short = (workload: string) => stepLabel(workload);
@@ -23,7 +23,6 @@ const COLUMNS = "grid-cols-[auto_1.5rem_minmax(8rem,1fr)_minmax(7rem,0.8fr)_minm
 type Step = ProjectPod & { key: string };
 let counter = 0;
 const keyed = (p: ProjectPod): Step => ({ ...p, line_has: p.line_has ?? "", key: `s${++counter}` });
-const clock = (t: string | null) => (t ? t.slice(11, 19) : "");
 /** How long the request took, from the first step found to the last. */
 function span(lines: { timestamp: string | null }[]): string {
   const times = lines.map((l) => (l.timestamp ? Date.parse(l.timestamp) : NaN)).filter((t) => !Number.isNaN(t));
@@ -161,16 +160,28 @@ function FilePicker({ folder, have, room, onAdd, onClose }: { folder: { workload
   const [busy, setBusy] = React.useState(true);
   const [error, setError] = React.useState("");
   const id = serverStep(folder.workload)!.id;
+  const [searched, setSearched] = React.useState(0);
+  const running = React.useRef<AbortController | null>(null);
+  // Files show as the server finds them.
   const load = React.useCallback(async (wanted: string) => {
-    setBusy(true); setError("");
+    running.current?.abort();
+    const mine = new AbortController();
+    running.current = mine;
+    setBusy(true); setError(""); setFiles([]); setSearched(0); setInside(wanted);
     try {
-      const r = await api<{ files: string[]; total: number; warnings: string[] }>(`/servers/${id}/files`, "POST", { path: folder.path, text: wanted });
-      setFiles(r.files); setTotal(r.total); setInside(wanted); setError(r.warnings.join(" "));
+      await apiLines(`/servers/${id}/files`, { path: folder.path, text: wanted }, (r) => {
+        if (mine.signal.aborted) return;
+        if (r.total !== undefined) { setTotal(r.total); setError(r.warnings.join(" ")); }
+        if (r.files) setFiles((now) => [...now, ...r.files].sort());
+        if (r.searched) setSearched((n) => n + r.searched);
+      }, mine.signal);
     } catch (e: any) {
+      if (mine.signal.aborted) return;
       setError(e.message);
     }
-    setBusy(false);
+    if (!mine.signal.aborted) setBusy(false);
   }, [id, folder.path]);
+  React.useEffect(() => () => running.current?.abort(), []);
   React.useEffect(() => { load(""); }, [load]);
 
   const words = name.toLowerCase().split(/\s+/).filter(Boolean);
@@ -190,8 +201,8 @@ function FilePicker({ folder, have, room, onAdd, onClose }: { folder: { workload
         </form>
       </div>
       <Notice strong>{error}</Notice>
-      <p className="mt-2 text-sm" data-testid="file-count">{busy ? "Reading the server…" : <><b>{shown.length}</b> of {total} log files{inside && <> have <b>{inside}</b> in them</>}</>}</p>
-      {!busy && shown.length > 0 && (
+      <p className="mt-2 text-sm" data-testid="file-count"><b>{shown.length}</b> of {total} log files{inside && <> have <b>{inside}</b> in them</>}{busy && <span className="text-muted-foreground">{inside && total ? ` · searched ${searched} of ${total}…` : " · reading the server…"}</span>}</p>
+      {shown.length > 0 && (
         <ul className="mt-1 max-h-60 overflow-auto rounded-md border text-xs">
           {shown.slice(0, SHOWN_FILES).map((f) => (
             <li key={f} className="flex items-center gap-2 border-b px-2 py-0.5 last:border-b-0">
@@ -411,9 +422,30 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
   );
 }
 
+/** A log with the ID; a click shows its lines. */
+function LogRow({ log, terms }: { log: Hit; terms: string[] }) {
+  const [open, setOpen] = React.useState(false);
+  return (
+    <li className="animate-rise rounded-md border" data-testid="file-with-id">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
+        <span className="min-w-0 flex-1 break-all"><span className="text-muted-foreground">{log.cluster}:</span><span className="font-mono text-xs">{log.name}</span></span>
+        {log.error && <Badge variant="danger">error</Badge>}
+        <span className="text-xs whitespace-nowrap text-muted-foreground">{log.count} line{log.count === 1 ? "" : "s"}</span>
+        <span className="font-mono text-xs">{when(log.timestamp)}</span>
+        <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open && "rotate-90")} />
+      </button>
+      {open && (
+        <div className="max-h-[50vh] overflow-auto border-t">
+          {log.lines.map((l, i) => <LogLine key={i} text={l.text} timestamp={l.timestamp} terms={terms} />)}
+          {log.count > log.lines.length && <div className="px-2 py-1.5 text-xs text-muted-foreground">Only the first {log.lines.length} of {log.count} lines are shown.</div>}
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** Every server log file that has the searched ID, a step or not, earliest first. */
 function FilesWithId({ results }: { results: Results }) {
-  const [open, setOpen] = React.useState("");
   const files = results.sources.filter((s) => s.kind === "file");
   if (!files.length) return null;
   const found = files
@@ -428,21 +460,7 @@ function FilesWithId({ results }: { results: Results }) {
       {unread.length > 0 && <Notice strong>{unread.length} file(s) could not be read to the end, so the ID may be in them too: {unread.slice(0, 5).map((s) => `${s.pod} (${s.warnings.join("; ")})`).join(", ")}{unread.length > 5 && " and more"}</Notice>}
       <ul className="mt-2 flex flex-col gap-1">
         {found.map(({ s, key, lines }) => (
-          <li key={key} className="rounded-md border" data-testid="file-with-id">
-            <button onClick={() => setOpen(open === key ? "" : key)} aria-expanded={open === key} className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
-              <span className="min-w-0 flex-1 break-all"><span className="text-muted-foreground">{s.cluster}:</span><span className="font-mono text-xs">{s.pod}</span></span>
-              {s.status === "ERROR" && <Badge variant="danger">error</Badge>}
-              <span className="text-xs whitespace-nowrap text-muted-foreground">{s.match_count} line{s.match_count === 1 ? "" : "s"}</span>
-              <span className="font-mono text-xs">{clock(lines[0]?.timestamp ?? null)}</span>
-              <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === key && "rotate-90")} />
-            </button>
-            {open === key && (
-              <div className="mx-2 mb-2 max-h-[50vh] overflow-auto rounded-md bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
-                {lines.slice(0, 200).map((l) => <div key={l.line_no}>{l.display}</div>)}
-                {s.match_count > Math.min(lines.length, 200) && <div className="text-muted-foreground">Only the first {Math.min(lines.length, 200)} of {s.match_count} lines are shown.</div>}
-              </div>
-            )}
-          </li>
+          <LogRow key={key} log={{ cluster: s.cluster, name: s.pod, count: s.match_count, error: s.status === "ERROR", timestamp: lines[0]?.timestamp ?? null, lines: lines.slice(0, 200).map((l) => ({ timestamp: l.timestamp, text: l.display })) }} terms={results.searched} />
         ))}
       </ul>
     </section>
@@ -458,6 +476,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
   const [pad, setPad] = React.useState(1);
   const [busy, setBusy] = React.useState(false);
   const [progress, setProgress] = React.useState<Progress | null>(null);
+  const [hits, setHits] = React.useState<Hit[]>([]);
   const [error, setError] = React.useState("");
   const [results, setResults] = React.useState<Results | null>(null);
   const [open, setOpen] = React.useState<number | null>(null);
@@ -482,9 +501,9 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
   async function run(e: React.FormEvent) {
     e.preventDefault();
     if (!project || !time) return;
-    setBusy(true); setError(""); setResults(null); setOpen(null); setTab("steps");
+    setBusy(true); setError(""); setResults(null); setHits([]); setOpen(null); setTab("steps");
     try {
-      setResults(await runSearch({ value: value.trim(), project_id: project.id, flow: "none", time, mode, case_sensitive: caseSensitive, include_previous: previous, all_server_files: allFiles, before: 10, after: 10 }, setProgress));
+      setResults(await runSearch({ value: value.trim(), project_id: project.id, flow: "none", time, mode, case_sensitive: caseSensitive, include_previous: previous, all_server_files: allFiles, before: 10, after: 10 }, (p) => { setProgress(p); if (p.hits?.length) setHits((now) => [...now, ...p.hits!]); }));
     } catch (err: any) {
       setError(err.message);
     }
@@ -559,9 +578,12 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
         </Card>
       )}
       {busy && (
-        <Card className="flex items-center gap-3 py-8">
+        <Card className="flex flex-col gap-3 p-4" data-testid="live">
+          <div className="flex items-center gap-3 py-2">
           <span className="size-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-          <span className="text-sm text-muted-foreground">{progress ? `Reading logs: ${progress.done} of ${progress.total}, ${progress.matches} lines found` : "Starting the search…"}</span>
+          <span className="text-sm text-muted-foreground">{progress ? progress.total ? `Reading logs: ${progress.done} of ${progress.total}, ${progress.matches} lines found` : "Finding the logs…" : "Starting the search…"}</span>
+          </div>
+          {hits.length > 0 && <ul className="flex flex-col gap-1">{hits.map((h, i) => <LogRow key={i} log={h} terms={[value.trim()]} />)}</ul>}
         </Card>
       )}
       {results && (
@@ -593,14 +615,14 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
                     <span className={cn("block text-sm [overflow-wrap:anywhere]", !l.found && "text-muted-foreground", l.error && "font-semibold")}>{l.found ? l.text : "Not reached"}</span>
                   </span>
                   <span className="flex items-center gap-2 pt-1 font-mono text-xs whitespace-nowrap">
-                    {clock(l.timestamp)}
+                    {when(l.timestamp)}
                     {l.error && <Badge variant="danger">error</Badge>}
                     {l.found && <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === i && "rotate-90")} />}
                   </span>
                 </button>
                 {open === i && l.found && (
-                  <div className="mx-2 mb-2 max-h-[50vh] overflow-auto rounded-md bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
-                    {l.matches.map((x, k) => <div key={k}>{clock(x.timestamp)} {x.text}</div>)}
+                  <div className="mx-2 mb-2 max-h-[50vh] overflow-auto rounded-md border">
+                    {l.matches.map((x, k) => <LogLine key={k} text={x.text} timestamp={x.timestamp} terms={results.searched} />)}
                   </div>
                 )}
               </li>

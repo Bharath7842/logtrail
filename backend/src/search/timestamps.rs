@@ -5,6 +5,10 @@ use std::sync::LazyLock;
 
 static ISO: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}:\d{2}:\d{2})(?:[.,](\d{1,9}))?\s?(Z\b|[+-]\d{2}:?\d{2}\b)?").unwrap());
+/// "29 Dec 2026 17:36:02,156" (log4j), also with dashes or slashes, at the start of the line or after the level.
+static DAY_FIRST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^\W{0,3}(?:[a-z]+\W{1,3})?(\d{1,2})[ /-](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ /-](\d{4})[T ,]\s?(\d{2}:\d{2}:\d{2})(?:[.,](\d{1,9}))?\s?(Z\b|[+-]\d{2}:?\d{2}\b)?").unwrap()
+});
 static WEB: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[(\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]").unwrap());
 static SYSLOG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2} \d{2}:\d{2}:\d{2})").unwrap());
 static EPOCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""(?:time|ts|timestamp|@timestamp)"\s*:\s*(\d{10}(?:\d{3})?)(?:\.\d+)?\b"#).unwrap());
@@ -16,15 +20,13 @@ pub fn parse(line: &str, offset: FixedOffset, now: DateTime<Utc>) -> Option<Date
         end -= 1;
     }
     let head = &line[..end];
-    if let Some(c) = ISO.captures(head) {
+    // Before ISO, which would also find a date later on in the message.
+    for (format, order, pattern) in [(&DAY_FIRST, [3, 2, 1], "%Y-%b-%d %H:%M:%S%.f"), (&ISO, [1, 2, 3], "%Y-%m-%d %H:%M:%S%.f")] {
+        let Some(c) = format.captures(head) else { continue };
+        let [y, m, d] = order.map(|i| &c[i]);
         let frac = c.get(5).map_or("0", |m| m.as_str());
-        let text = format!("{}-{}-{} {}.{}", &c[1], &c[2], &c[3], &c[4], frac);
-        let naive = NaiveDateTime::parse_from_str(&text, "%Y-%m-%d %H:%M:%S%.f").ok()?;
-        let zone = match c.get(6).map(|m| m.as_str()) {
-            Some("Z") => FixedOffset::east_opt(0)?,
-            Some(z) => parse_offset(z)?,
-            None => offset,
-        };
+        let naive = NaiveDateTime::parse_from_str(&format!("{y}-{m}-{d} {}.{frac}", &c[4]), pattern).ok()?;
+        let zone = c.get(6).map_or(Some(offset), |z| parse_offset(&z.as_str().to_uppercase()))?;
         return zone.from_local_datetime(&naive).single().map(|d| d.with_timezone(&Utc));
     }
     if let Some(c) = WEB.captures(head) {
@@ -61,4 +63,27 @@ pub fn parse_offset(text: &str) -> Option<FixedOffset> {
     let h: i32 = digits[..2].parse().ok()?;
     let m: i32 = digits[2..].parse().ok()?;
     FixedOffset::east_opt(sign * (h * 3600 + m * 60))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_usual_formats() {
+        let at = |line: &str| parse(line, parse_offset("+02:00").unwrap(), Utc::now()).map(|t| t.to_rfc3339());
+        let want = Some("2026-12-29T15:36:02.156+00:00".to_string());
+        assert_eq!(
+            at("29 Dec 2026 17:36:02,156 INFO [com.x.SOAPCompose] - _request = 1884059.SOAP.Ready.1.20261208053458"),
+            want
+        );
+        assert_eq!(at("29-DEC-2026 17:36:02.156 DEBUG x"), want);
+        assert_eq!(at("INFO [29 Dec 2026 17:36:02,156] x"), want);
+        assert_eq!(at("2026-12-29 17:36:02,156 INFO x"), want);
+        assert_eq!(at("2026-12-29T15:36:02.156Z INFO x"), want);
+        // The line's own time, not one in its message.
+        assert_eq!(at("29 Dec 2026 17:36:02,156 INFO sent at 2026-01-01 00:00:00"), want);
+        assert_eq!(at("[29/Dec/2026:17:36:02 +0200] GET /"), Some("2026-12-29T15:36:02+00:00".into()));
+        assert_eq!(at("<NPCData><PortingID>20261208053355CELLC8022</PortingID></NPCData>"), None);
+    }
 }

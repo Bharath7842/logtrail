@@ -11,6 +11,7 @@ use axum::http::{HeaderMap, header};
 use axum::response::IntoResponse;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::Utc;
+use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -431,12 +432,7 @@ fn keeps_secret(old: &server::Server, new: &NewServer) -> bool {
 
 /// Checks the edited server like Connect does and saves it only when every check passes.
 /// An empty password or key means "keep the saved one".
-pub async fn update_server(
-    State(state): State<AppState>,
-    user: User,
-    Path(id): Path<Uuid>,
-    Json(mut new): Json<NewServer>,
-) -> AppResult<Json<Value>> {
+pub async fn update_server(State(state): State<AppState>, user: User, Path(id): Path<Uuid>, Json(mut new): Json<NewServer>) -> AppResult<Json<Value>> {
     let old = may_change_server(&state, &user, id).await?;
     if new.kind != old.kind {
         return Err(AppError::BadRequest("Add a new server to change where the logs are".into()));
@@ -515,7 +511,7 @@ pub async fn server_files(
     user: User,
     Path(id): Path<Uuid>,
     Json(find): Json<FindFiles>,
-) -> AppResult<Json<Value>> {
+) -> AppResult<impl axum::response::IntoResponse> {
     if !user.can_server(id) {
         return Err(AppError::Forbidden);
     }
@@ -529,21 +525,56 @@ pub async fn server_files(
     let (key, passphrase) = (state.server_key(&server)?, state.server_passphrase(&server)?);
     let session = Session::open(&server, key, passphrase, &state.config.data_dir).await.map_err(bad)?;
     let (files, warnings) = session.files(None).await.map_err(bad)?;
-    let mut files: Vec<String> = files.into_iter().map(|(f, _)| f).collect();
-    let total = files.len();
-    let text = find.text.trim();
-    if !text.is_empty() {
-        let query = server::GrepQuery {
-            values: vec![text.to_string()],
-            regex: false,
-            ignore_case: true,
-            before: 0,
-            after: 0,
+    let files: Vec<String> = files.into_iter().map(|(f, _)| f).collect();
+    let text = find.text.trim().to_string();
+    // One JSON object per line, sent as it is known: first the number of files, then the files as they are found.
+    let (tx, rx) = tokio::sync::mpsc::channel::<Value>(16);
+    drop(session);
+    tokio::spawn(async move {
+        let work = async {
+            tx.send(json!({ "total": files.len(), "warnings": warnings })).await?;
+            if text.is_empty() {
+                tx.send(json!({ "files": files })).await?;
+                return anyhow::Ok(());
+            }
+            let (key, passphrase) = (state.server_key(&server)?, state.server_passphrase(&server)?);
+            let session = Session::open(&server, key, passphrase, &state.config.data_dir).await?;
+            let query = server::GrepQuery {
+                values: vec![text],
+                regex: false,
+                ignore_case: true,
+                before: 0,
+                after: 0,
+            };
+            let (session, query) = (&session, &query);
+            let batches: Vec<Vec<String>> = files.chunks(server::FILES_PER_GREP).map(<[String]>::to_vec).collect();
+            let mut found = futures::stream::iter(batches)
+                .map(|batch| async move { (batch.len(), session.with_match(&batch, query).await) })
+                .buffer_unordered(4);
+            while let Some((searched, files)) = found.next().await {
+                tx.send(json!({ "searched": searched, "files": files? })).await?;
+            }
+            Ok(())
         };
-        files = session.all_with_match(&files, &query).await.map_err(bad)?;
-        files.sort();
-    }
-    Ok(Json(json!({ "files": files, "total": total, "warnings": warnings })))
+        // Stops searching when the screen has gone.
+        let outcome = tokio::select! {
+            r = work => r,
+            _ = tx.closed() => return,
+        };
+        let last = match outcome {
+            Ok(()) => json!({ "done": true }),
+            Err(e) => json!({ "error": crate::masking::mask(&format!("{e:#}")) }),
+        };
+        let _ = tx.send(last).await;
+    });
+    let lines = futures::stream::unfold(rx, |mut rx| async move {
+        let line = rx.recv().await?;
+        Some((Ok::<_, std::convert::Infallible>(format!("{line}\n")), rx))
+    });
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
+        axum::body::Body::from_stream(lines),
+    ))
 }
 
 /// Runs Connect's checks again on a saved server.

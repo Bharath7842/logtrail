@@ -159,7 +159,7 @@ function Screen() {
             )}
             <Label>Log folders, one per line
               <Textarea name="log_paths" required defaultValue={editing?.log_paths.join("\n")} className="font-mono text-xs" spellCheck={false} placeholder={"/var/log/order-service/*.log\n/opt/payment/logs"} />
-              <span className="text-xs font-normal text-muted-foreground">A folder, or a folder with a file pattern. .gz files are searched too.</span>
+              <span className="text-xs font-normal text-muted-foreground">A folder reads only its files ending in .log, not app.log.1, .swp or .bkp. For other files add a pattern, like /var/log/app/*.gz.</span>
             </Label>
             <Label>Time zone of the log times<Input name="utc_offset" defaultValue={editing?.utc_offset ?? "+05:30"} placeholder="+05:30" />
               <span className="text-xs font-normal text-muted-foreground">Used for log times written without a zone.</span>

@@ -29,7 +29,32 @@ function highlight(text: string, terms: string[]) {
   return parts.map((part, i) => (i % 2 ? <mark key={i} className="rounded-sm bg-amber-200 px-0.5 text-foreground">{part}</mark> : part));
 }
 
-const time = (t: string | null) => (t ? new Date(t).toLocaleTimeString(undefined, { hour12: false }) + "." + String(new Date(t).getMilliseconds()).padStart(3, "0") : "");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "29 Dec 17:36:02" in UTC, the zone of every time on this page. */
+export function when(t: string | null): string {
+  const d = t ? new Date(t) : null;
+  return d && !Number.isNaN(d.getTime()) ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.toISOString().slice(11, 19)}` : "";
+}
+const time = (t: string | null) => (t ? new Date(t).toISOString().slice(11, 23) : "");
+
+const LEVEL: Record<string, BadgeVariant> = { ERROR: "danger", FATAL: "danger", WARN: "warning", WARNING: "warning" };
+
+/** One log line: its level, the searched text marked, and a long line (like XML) folded to three rows. */
+export function LogLine({ text, terms, timestamp }: { text: string; terms: string[]; timestamp?: string | null }) {
+  const [full, setFull] = React.useState(false);
+  const level = /\b(ERROR|FATAL|WARN(?:ING)?|INFO|DEBUG|TRACE)\b/.exec(text.slice(0, 80))?.[1];
+  const long = text.length > 320;
+  return (
+    <div className="grid grid-cols-[7.5rem_3.75rem_minmax(0,1fr)] items-start gap-2 border-b px-2 py-1.5 text-xs last:border-b-0">
+      <span className="font-mono whitespace-nowrap text-muted-foreground">{when(timestamp ?? null) || "no time"}</span>
+      <span>{level && <Badge variant={LEVEL[level] ?? "muted"} className="text-[10px]">{level}</Badge>}</span>
+      <div className="min-w-0">
+        <div className={cn("font-mono leading-5 [overflow-wrap:anywhere] whitespace-pre-wrap", long && !full && "line-clamp-3")}>{highlight(text, terms)}</div>
+        {long && <button type="button" className="cursor-pointer text-muted-foreground underline-offset-4 hover:underline" onClick={() => setFull(!full)}>{full ? "Show less" : "Show all"}</button>}
+      </div>
+    </div>
+  );
+}
 
 function copy(lines: Line[]) {
   navigator.clipboard?.writeText(lines.map((l) => `${l.timestamp ?? ""} ${l.original}`.trim()).join("\n"));
@@ -115,6 +140,15 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
   // A server can have hundreds of files; the ones without the value are only counted.
   const hidden = (s: Source) => s.kind === "file" && s.status === "NOT_SEEN";
   const quiet = sources.filter(hidden).length;
+  const groups = React.useMemo(() => {
+    const out: (typeof correlation.events)[] = [];
+    for (const e of correlation.events) {
+      const last = out[out.length - 1];
+      if (last && last[0].source === e.source) last.push(e);
+      else out.push([e]);
+    }
+    return out;
+  }, [correlation]);
 
   React.useEffect(() => {
     const first = sources.findIndex((s) => s.status === "ERROR");
@@ -167,19 +201,21 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
         </TabsContent>
         <TabsContent value="timeline" className="mt-3">
           <Card>
-            <p className="mb-3 text-xs text-muted-foreground">Ordered by log time, not by pod order. A missing event is shown as not seen. It does not prove a failure.</p>
-            <ol className="flex flex-col gap-2">
-              {correlation.events.map((e, i) => (
-                <li key={i} className="flex flex-wrap items-baseline gap-2 border-b pb-2 text-sm">
-                  <span className="w-24 shrink-0 font-mono text-xs text-muted-foreground">{time(e.timestamp) || "no time"}</span>
-                  <button className="cursor-pointer font-medium underline-offset-4 hover:underline" onClick={() => setOpen(e.source)}>{e.label}</button>
-                  {e.classification && <Badge variant={e.classification === "Warning" ? "warning" : "danger"}>{e.classification}</Badge>}
-                  <span className="w-full font-mono text-xs break-all">{e.message}</span>
-                </li>
+            <p className="mb-3 text-xs text-muted-foreground">Every line with the ID, by log time (UTC). Lines from the same log are kept together.</p>
+            <div className="flex flex-col gap-3">
+              {groups.map((g, i) => (
+                <section key={i} className="overflow-hidden rounded-md border" data-testid="timeline-group">
+                  <div className="flex flex-wrap items-center gap-2 border-b bg-muted px-2 py-1.5 text-sm">
+                    <span className="min-w-0 flex-1 font-medium break-all">{g[0].label}</span>
+                    {[...new Set(g.map((e) => e.classification).filter(Boolean))].map((c) => <Badge key={c} variant={c === "Warning" ? "warning" : "danger"}>{c}</Badge>)}
+                    <span className="text-xs text-muted-foreground">{g.length} line{g.length === 1 ? "" : "s"}</span>
+                  </div>
+                  {g.map((e, k) => <LogLine key={k} text={e.message} terms={results.searched} timestamp={e.timestamp} />)}
+                </section>
               ))}
-              {!correlation.events.length && <li className="text-sm text-muted-foreground">No matching events.</li>}
-            </ol>
-            {correlation.not_seen.length > 0 && <p className="mt-3 text-sm"><span className="font-medium">Not seen in:</span> {correlation.not_seen.slice(0, 20).join(", ")}{correlation.not_seen.length > 20 && ` and ${correlation.not_seen.length - 20} more`}</p>}
+              {!correlation.events.length && <p className="text-sm text-muted-foreground">No matching events.</p>}
+            </div>
+            {correlation.not_seen.length > 0 && <p className="mt-3 text-sm"><span className="font-medium">Not seen in (this does not prove a failure):</span> {correlation.not_seen.slice(0, 20).join(", ")}{correlation.not_seen.length > 20 && ` and ${correlation.not_seen.length - 20} more`}</p>}
           </Card>
         </TabsContent>
       </Tabs>

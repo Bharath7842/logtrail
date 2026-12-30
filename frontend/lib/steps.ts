@@ -18,7 +18,7 @@ export function stepLabel(workload: string, servers: { id: string; name: string 
   if (!s) return short(workload);
   const server = servers.find((x) => x.id === s.id);
   // Without the server's name: the folder and file pattern, like "order-service/*.log".
-  return server ? `${server.name}:${s.path}` : s.path.split("/").slice(-2).join("/");
+  return server ? `${server.name}:${s.path}` : s.path.replace(/\/+$/, "").split("/").slice(-2).join("/");
 }
 
 /** A pod's name without namespace, kind or the hash and suffix Kubernetes adds: "ns/Deployment/order-svc-7d9f8b6c5-xk2lp" is "order-svc". */

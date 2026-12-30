@@ -37,7 +37,9 @@ export type Flow = {
   rules: unknown[];
 };
 export type SavedFlow = { id: string; flow: Flow };
-export type Progress = { done: number; total: number; current: string; matches: number; finished: boolean; error: string | null };
+export type Progress = { done: number; total: number; current: string; matches: number; finished: boolean; error: string | null; hits?: Hit[] };
+/** A log with a match, sent once while the search is still running. */
+export type Hit = { cluster: string; name: string; count: number; error: boolean; timestamp: string | null; lines: { timestamp: string | null; text: string }[] };
 
 export function sourceName(s: Source) {
   return `${s.display_name || s.pod}${s.previous ? " (previous run)" : ""}`;

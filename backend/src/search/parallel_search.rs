@@ -19,7 +19,6 @@ use futures::stream::{self, StreamExt};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{Api, LogParams};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::Arc;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 use tokio_util::sync::CancellationToken;
@@ -69,6 +68,50 @@ pub struct Progress {
     pub matches: u64,
     pub finished: bool,
     pub error: Option<String>,
+    /// Logs with a match so far; each is sent to the screen once, as it is found.
+    #[serde(skip)]
+    pub hits: Vec<Hit>,
+}
+
+/// A log with a match, shown while the search is still running.
+#[derive(Debug, Clone, Serialize)]
+pub struct Hit {
+    pub cluster: String,
+    pub name: String,
+    pub count: u64,
+    pub error: bool,
+    pub timestamp: Option<DateTime<Utc>>,
+    pub lines: Vec<project::StepMatch>,
+}
+
+const MAX_HITS: usize = 500;
+const HIT_LINES: usize = 20;
+const HIT_LINE_CHARS: usize = 2000;
+
+/// Counts one finished log and, when it has a match, adds it to what the screen shows already.
+fn report(progress: &tokio::sync::watch::Sender<Progress>, result: &SourceResult) {
+    progress.send_modify(|p| {
+        p.done += 1;
+        p.matches += result.match_count;
+        p.current = result.info.pod.clone();
+        if result.match_count > 0 && p.hits.len() < MAX_HITS {
+            let matched = || result.blocks.iter().flatten().filter(|l| l.is_match);
+            p.hits.push(Hit {
+                cluster: result.info.cluster.clone(),
+                name: result.info.pod.clone(),
+                count: result.match_count,
+                error: result.status == SourceStatus::Error,
+                timestamp: matched().next().and_then(|l| l.timestamp),
+                lines: matched()
+                    .take(HIT_LINES)
+                    .map(|l| project::StepMatch {
+                        timestamp: l.timestamp,
+                        text: l.display.chars().take(HIT_LINE_CHARS).collect(),
+                    })
+                    .collect(),
+            });
+        }
+    });
 }
 
 struct PodJob {
@@ -202,6 +245,7 @@ async fn server_results(
     target: &ServerTarget,
     plan: Arc<Plan>,
     warnings: &mut Vec<String>,
+    progress: &tokio::sync::watch::Sender<Progress>,
 ) -> anyhow::Result<Vec<SourceResult>> {
     anyhow::ensure!(user.can_server(target.server_id), "You don't have access to this server");
     let server = server::find(&state.db, target.server_id).await?.context("server not found")?;
@@ -237,27 +281,27 @@ async fn server_results(
         before: plan.before,
         after: plan.after,
     });
-    // With many files, first ask which ones have the ID, many files per connection; the rest are not opened.
-    let mut wanted: Option<HashSet<String>> = None;
-    if let Some(q) = query.as_ref().filter(|_| files.len() > 4) {
-        let names: Vec<String> = files.iter().map(|(f, _)| f.clone()).collect();
-        wanted = tokio::select! {
-            _ = plan.cancel.cancelled() => Some(HashSet::new()),
-            r = session.all_with_match(&names, q) => Some(r?.into_iter().collect()),
-        };
-    }
-    let wanted = wanted.as_ref();
-    // A few files at a time per server, to stay gentle on it.
-    let results = stream::iter(files)
-        .map(|(file, from)| {
-            let (plan, session, info, query) = (plan.clone(), &session, info(&file, &from), query.as_ref());
-            async move {
-                let mut scanner = Scanner::new(plan.clone(), offset).for_service(&file);
-                if wanted.is_some_and(|w| !w.contains(&file)) {
-                    let cancelled = plan.cancel.is_cancelled().then(|| "search cancelled".to_string());
-                    return scanner.finish(info, &[], cancelled);
+    progress.send_modify(|p| p.total += files.len());
+    // With many files, one grep first asks which of a batch have the ID, and only those are opened. Batches go on
+    // side by side, so the first matches show while the rest is still searched.
+    let ask = query.as_ref().filter(|_| files.len() > 4);
+    let batches: Vec<Vec<(String, String)>> = files
+        .chunks(if ask.is_some() { server::FILES_PER_GREP } else { 1 })
+        .map(<[_]>::to_vec)
+        .collect();
+    // A few connections at a time per server, to stay gentle on it.
+    let connections = tokio::sync::Semaphore::new(4);
+    let (session, connections, info) = (&session, &connections, &info);
+    let scan = |file: String, from: String| {
+        let (plan, query) = (plan.clone(), query.as_ref());
+        async move {
+            let mut scanner = Scanner::new(plan.clone(), offset).for_service(&file);
+            let work = async {
+                let _one = connections.acquire().await?;
+                if plan.cancel.is_cancelled() {
+                    anyhow::bail!("search cancelled");
                 }
-                let work = async {
+                let read = async {
                     let mut stream = match query {
                         Some(q) => session.grep(&file, q).await?,
                         None => session.read(&file)?,
@@ -269,17 +313,54 @@ async fn server_results(
                     }
                     anyhow::Ok(())
                 };
-                let failure = match tokio::time::timeout(std::time::Duration::from_secs(300), work).await {
-                    Ok(r) => r.err().map(|e| e.to_string()),
-                    Err(_) => Some("reading this file timed out".into()),
-                };
-                scanner.finish(info, &[], failure)
+                tokio::time::timeout(std::time::Duration::from_secs(300), read)
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("reading this file timed out")))
+            };
+            let failure = work.await.err().map(|e| e.to_string());
+            let result = scanner.finish(info(&file, &from), &[], failure);
+            report(progress, &result);
+            result
+        }
+    };
+    let scan = &scan;
+    let results: Vec<Vec<SourceResult>> = stream::iter(batches)
+        .map(|batch| {
+            let plan = plan.clone();
+            async move {
+                let mut found = Vec::new();
+                let mut open = batch;
+                if let Some(q) = ask {
+                    let names: Vec<String> = open.iter().map(|(f, _)| f.clone()).collect();
+                    let answer = async {
+                        let _one = connections.acquire().await?;
+                        tokio::select! {
+                            _ = plan.cancel.cancelled() => Err(anyhow::anyhow!("search cancelled")),
+                            r = session.with_match(&names, q) => r,
+                        }
+                    };
+                    // Files without the ID are done; when the question itself failed, so are all of them, and it says why.
+                    let (wanted, failure) = match answer.await {
+                        Ok(wanted) => (wanted, None),
+                        Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+                    };
+                    let (yes, no): (Vec<_>, Vec<_>) = open.into_iter().partition(|(f, _)| wanted.contains(f));
+                    open = yes;
+                    for (file, from) in no {
+                        let result = Scanner::new(plan.clone(), offset).finish(info(&file, &from), &[], failure.clone());
+                        report(progress, &result);
+                        found.push(result);
+                    }
+                }
+                let read: Vec<SourceResult> = stream::iter(open).map(|(file, from)| scan(file, from)).buffer_unordered(4).collect().await;
+                found.extend(read);
+                found
             }
         })
-        .buffered(4)
+        .buffer_unordered(4)
         .collect()
         .await;
-    Ok(results)
+    Ok(results.into_iter().flatten().collect())
 }
 
 /// The flows a search may use: the one asked for, or all of them for "auto".
@@ -341,8 +422,9 @@ pub async fn execute(
         }
         Err(e) => return Err(e),
     };
-    let total = jobs.len() + req.servers.len();
-    anyhow::ensure!(total > 0 || !warnings.is_empty(), "Select at least one pod or server");
+    // A server's files are added once they are listed.
+    let total = jobs.len();
+    anyhow::ensure!(total + req.servers.len() > 0 || !warnings.is_empty(), "Select at least one pod or server");
     progress.send_modify(|p| p.total = total);
     let mut sources = Vec::new();
     if let Some(client) = client {
@@ -350,11 +432,7 @@ pub async fn execute(
             .map(|job| scan_pod(client.clone(), job, plan.clone()))
             .buffer_unordered(state.config.max_concurrency);
         while let Some(result) = running.next().await {
-            progress.send_modify(|p| {
-                p.done += 1;
-                p.matches += result.match_count;
-                p.current = format!("{}/{}", result.info.pod, result.info.container);
-            });
+            report(&progress, &result);
             sources.push(result);
         }
     }
@@ -363,14 +441,10 @@ pub async fn execute(
             break;
         }
         progress.send_modify(|p| p.current = "Reading server logs".into());
-        match server_results(&state, &user, &req, target, plan.clone(), &mut warnings).await {
-            Ok(found) => {
-                progress.send_modify(|p| p.matches += found.iter().map(|f| f.match_count).sum::<u64>());
-                sources.extend(found);
-            }
+        match server_results(&state, &user, &req, target, plan.clone(), &mut warnings, &progress).await {
+            Ok(found) => sources.extend(found),
             Err(e) => warnings.push(format!("A server was not searched: {}", mask(&format!("{e:#}")))),
         }
-        progress.send_modify(|p| p.done += 1);
     }
     sources.sort_by_key(|s| {
         (

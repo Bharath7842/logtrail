@@ -11,7 +11,7 @@ use tokio::process::{Child, Command};
 
 pub const MAX_FILES: usize = 5000;
 /// How many files one grep looks through when finding the files that have the ID.
-const FILES_PER_GREP: usize = 25;
+pub const FILES_PER_GREP: usize = 25;
 
 /// For files read on this machine: never the app's own data (database, keys) or kernel folders.
 /// The mock log folder is the one exception.
@@ -267,7 +267,10 @@ fn split_pattern(path: &str) -> Option<(&str, &str)> {
 fn find_args(path: &str, minutes: Option<u64>) -> Vec<String> {
     let mut args = match split_pattern(path) {
         Some((folder, name)) => ["-H", folder, "-maxdepth", "1", "-type", "f", "-name", name].map(String::from).to_vec(),
-        None => ["-H", path, "-maxdepth", "3", "-type", "f"].map(String::from).to_vec(),
+        // In a folder, only names that end in .log: not app.log.1, app.log.swp or app.log.bkp. A path to one file is that file.
+        None => ["-H", path, "-maxdepth", "3", "-type", "f", "(", "-path", path, "-o", "-name", "*.log", ")"]
+            .map(String::from)
+            .to_vec(),
     };
     if let Some(m) = minutes {
         args.extend(["-mmin".to_string(), format!("-{}", m.max(1))]);
@@ -329,7 +332,7 @@ impl<'a> Session<'a> {
                 #[cfg(unix)]
                 options.mode(0o600);
                 let mut file = options.open(&path).await?;
-                session.temp_key = Some(path);
+                session.temp_key = Some(path.clone());
                 file.write_all(&key).await?;
                 file.flush().await?;
                 drop(file);
@@ -501,7 +504,8 @@ impl<'a> Session<'a> {
                 let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
                 let recent = if minutes.is_some() { " changed in the time range" } else { "" };
                 warnings.push(format!(
-                    "No files{recent} at {path}{}",
+                    "No {}files{recent} at {path}{}",
+                    if split_pattern(path).is_none() { ".log " } else { "" },
                     if why.is_empty() { String::new() } else { format!(": {why}") }
                 ));
             }
@@ -519,21 +523,9 @@ impl<'a> Session<'a> {
         Ok((files, warnings))
     }
 
-    /// `with_match` for any number of files, a few connections at a time.
-    pub async fn all_with_match(&self, files: &[String], query: &GrepQuery) -> anyhow::Result<Vec<String>> {
-        use futures::stream::{StreamExt, TryStreamExt};
-        let batches: Vec<Vec<String>> = files.chunks(FILES_PER_GREP).map(<[String]>::to_vec).collect();
-        let found: Vec<Vec<String>> = futures::stream::iter(batches)
-            .map(|batch| async move { self.with_match(&batch, query).await })
-            .buffered(4)
-            .try_collect()
-            .await?;
-        Ok(found.into_iter().flatten().collect())
-    }
-
     /// Which of these files need reading: those with a searched value, found by one `grep -l` for all of them,
     /// and those grep could not read, so that reading them reports why. `files` must come from `files()`.
-    async fn with_match(&self, files: &[String], query: &GrepQuery) -> anyhow::Result<Vec<String>> {
+    pub async fn with_match(&self, files: &[String], query: &GrepQuery) -> anyhow::Result<Vec<String>> {
         let tools = self.tools().await;
         let (packed, plain): (Vec<String>, Vec<String>) = files.iter().cloned().partition(|f| f.ends_with(".gz"));
         let mut wanted = Vec::new();
@@ -701,11 +693,32 @@ mod tests {
         assert_eq!(files_to_read(files(), "/b.log\n", "", Some(0)), ["/b.log"]);
         assert!(files_to_read(files(), "", "", Some(1)).is_empty());
         // One unreadable file is still read, so its error is shown; a failure that names no file rules nothing out.
-        assert_eq!(files_to_read(files(), "/b.log\n", "grep: /c.log: Permission denied\n", Some(2)), ["/b.log", "/c.log"]);
+        assert_eq!(
+            files_to_read(files(), "/b.log\n", "grep: /c.log: Permission denied\n", Some(2)),
+            ["/b.log", "/c.log"]
+        );
         assert_eq!(files_to_read(files(), "", "killed", None), files());
         assert_eq!(
             find_args("/var/log/app/*.log", Some(90)),
             ["-H", "/var/log/app", "-maxdepth", "1", "-type", "f", "-name", "*.log", "-mmin", "-90"]
+        );
+        assert_eq!(
+            find_args("/var/log/app", None),
+            [
+                "-H",
+                "/var/log/app",
+                "-maxdepth",
+                "3",
+                "-type",
+                "f",
+                "(",
+                "-path",
+                "/var/log/app",
+                "-o",
+                "-name",
+                "*.log",
+                ")"
+            ]
         );
         assert!(plain_ssh_error("user@h: Permission denied (publickey).", false).starts_with("The server did not accept the key"));
         assert!(plain_ssh_error("user@h: Permission denied (publickey,password).", true).starts_with("The server did not accept this user name and password"));

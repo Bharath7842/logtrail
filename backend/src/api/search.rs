@@ -237,16 +237,21 @@ pub async fn events(State(state): State<AppState>, user: User, Path(id): Path<Uu
         let job = jobs.get(&id).filter(|j| j.user_id == user.id || user.is_admin()).ok_or(AppError::NotFound)?;
         job.progress.clone()
     };
-    let stream = futures::stream::unfold((rx, true, false), |(mut rx, first, done)| async move {
+    // Each event carries only the logs found since the one before it.
+    let stream = futures::stream::unfold((rx, 0, true, false), |(mut rx, sent, first, done)| async move {
         if done {
             return None;
         }
         if !first && rx.changed().await.is_err() {
             return None;
         }
-        let p = rx.borrow_and_update().clone();
-        let event = Event::default().data(serde_json::to_string(&p).unwrap_or_default());
-        Some((Ok(event), (rx, false, p.finished)))
+        let (event, sent, finished) = {
+            let p = rx.borrow_and_update();
+            let mut body = serde_json::to_value(&*p).unwrap_or_default();
+            body["hits"] = json!(&p.hits[sent..]);
+            (Event::default().data(body.to_string()), p.hits.len(), p.finished)
+        };
+        Some((Ok(event), (rx, sent, false, finished)))
     });
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
