@@ -1,5 +1,5 @@
 "use client";
-import { AlertTriangle, Check, CircleDashed, Copy, Download, OctagonX, TriangleAlert, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, CircleDashed, Copy, Download, OctagonX, TriangleAlert, X } from "lucide-react";
 import * as React from "react";
 import { sourceName, type Line, type Results, type Source, type Status } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -113,7 +113,7 @@ function SourceDetail({ source, searched, onClose }: { source: Source; searched:
         </div>
       )}
       {!source.blocks.length && <p className="text-sm text-muted-foreground">No matching lines in this log.</p>}
-      <div ref={box} className="max-h-[75vh] overflow-auto rounded-md border font-mono text-xs leading-5">
+      <div ref={box} className="max-h-[55vh] overflow-auto rounded-md border font-mono text-xs leading-5">
         {source.blocks.map((block, i) => (
           <React.Fragment key={i}>
             {i > 0 && <div className="border-y bg-muted px-3 text-muted-foreground">⋯</div>}
@@ -151,8 +151,9 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
   }, [correlation]);
 
   React.useEffect(() => {
-    const first = sources.findIndex((s) => s.status === "ERROR");
-    setOpen(first >= 0 ? first : sources.findIndex((s) => s.match_count > 0));
+    // With one log to show there is nothing to choose; otherwise a click opens it under its row.
+    const found = sources.flatMap((s, i) => (s.match_count > 0 ? [i] : []));
+    setOpen(found.length === 1 ? found[0] : null);
   }, [results]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -180,10 +181,11 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
               </thead>
               <tbody>
                 {sources.map((s, i) => hidden(s) ? null : (
-                  <tr key={i} onClick={() => setOpen(i)} className={cn("cursor-pointer hover:bg-muted", open === i && "bg-muted")}>
+                  <React.Fragment key={i}>
+                  <tr onClick={() => setOpen(open === i ? null : i)} className={cn("cursor-pointer hover:bg-muted", open === i && "bg-muted")}>
                     <Td>{s.serial || "-"}</Td>
                     <Td>
-                      <button className="cursor-pointer text-left font-medium break-all">{sourceName(s)}</button>
+                      <button aria-expanded={open === i} className="flex cursor-pointer items-center gap-1 text-left font-medium break-all"><ChevronRight className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open === i && "rotate-90")} />{sourceName(s)}</button>
                       {s.display_name && s.kind === "pod" && <div className="text-xs break-all text-muted-foreground">{s.pod}</div>}
                     </Td>
                     <Td>{s.namespace || "-"}</Td>
@@ -192,12 +194,13 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
                     <Td>{s.error_count}</Td>
                     <Td><StatusBadge status={s.status} /></Td>
                   </tr>
+                  {open === i && <tr data-testid="source-detail"><Td colSpan={7} className="p-2"><SourceDetail source={s} searched={results.searched} onClose={() => setOpen(null)} /></Td></tr>}
+                  </React.Fragment>
                 ))}
               </tbody>
             </Table>
             {quiet > 0 && <p className="p-2 text-xs text-muted-foreground">{quiet} more server log file(s) were searched and don't have it.</p>}
           </Card>
-          {open !== null && sources[open] && <SourceDetail source={sources[open]} searched={results.searched} onClose={() => setOpen(null)} />}
         </TabsContent>
         <TabsContent value="timeline" className="mt-3">
           <Card>

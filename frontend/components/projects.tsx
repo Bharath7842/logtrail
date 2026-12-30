@@ -12,7 +12,7 @@ import { Badge, Button, Card, CardTitle, CheckRow, Input, Label, Notice, Select,
 import { api, apiLines } from "@/lib/api";
 import { runSearch } from "@/lib/search";
 import { importSteps, serverStep, skillMarkdown, stepLabel } from "@/lib/steps";
-import type { Cluster, Hit, Pod, Progress, Project, ProjectPod, Results, Server } from "@/lib/types";
+import type { Cluster, Hit, Pod, Progress, Project, ProjectPod, Results, Server, Source } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const short = (workload: string) => stepLabel(workload);
@@ -444,25 +444,49 @@ function LogRow({ log, terms }: { log: Hit; terms: string[] }) {
   );
 }
 
-/** Every server log file that has the searched ID, a step or not, earliest first. */
-function FilesWithId({ results }: { results: Results }) {
+/** Whether a step reads this server log file: its folder's step, or the step of that one file. */
+function readsFile(workload: string, s: Source): boolean {
+  const step = serverStep(workload), log = serverStep(s.workload ?? "");
+  return s.kind === "file" && (s.workload === workload || (!!step && !!log && step.id === log.id && step.path === s.pod));
+}
+
+/** The server log files with the searched ID, earliest first; `has` keeps only the lines a step looks for. */
+function filesWithId(sources: Source[], has = ""): (Hit & { key: string })[] {
+  const text = has.trim().toLowerCase();
+  return sources
+    .filter((s) => s.kind === "file" && s.match_count > 0)
+    .map((s) => {
+      const lines = s.blocks.flat().filter((l) => l.is_match && l.original.toLowerCase().includes(text));
+      return {
+        key: `${s.cluster}:${s.pod}`, cluster: s.cluster, name: s.pod, count: text ? lines.length : s.match_count,
+        error: lines.some((l) => l.detections.some((d) => d.severity !== "low")),
+        timestamp: lines[0]?.timestamp ?? null, lines: lines.slice(0, 200).map((l) => ({ timestamp: l.timestamp, text: l.display })),
+      };
+    })
+    .filter((f) => f.count > 0)
+    .sort((a, b) => (a.timestamp ?? "~").localeCompare(b.timestamp ?? "~"));
+}
+
+/** Files with the ID that no step reads, folded until they are wanted. */
+function OtherFiles({ results }: { results: Results }) {
   const files = results.sources.filter((s) => s.kind === "file");
-  if (!files.length) return null;
-  const found = files
-    .filter((s) => s.match_count > 0)
-    .map((s) => ({ s, key: `${s.cluster}:${s.pod}`, lines: s.blocks.flat().filter((l) => l.is_match) }))
-    .sort((a, b) => (a.lines[0]?.timestamp ?? "~").localeCompare(b.lines[0]?.timestamp ?? "~"));
+  const steps = results.project?.lines ?? [];
+  const others = filesWithId(files.filter((s) => !steps.some((l) => readsFile(l.workload, s))));
   const unread = files.filter((s) => s.status === "INCOMPLETE");
+  if (!files.length) return null;
   return (
-    <section className="border-t pt-3" data-testid="files-with-id">
-      <h3 className="text-sm font-semibold">Server log files with this ID</h3>
-      <p className="text-xs text-muted-foreground">{found.length} of {files.length} files searched have it.</p>
+    <section className="border-t pt-3" data-testid="other-files">
       {unread.length > 0 && <Notice strong>{unread.length} file(s) could not be read to the end, so the ID may be in them too: {unread.slice(0, 5).map((s) => `${s.pod} (${s.warnings.join("; ")})`).join(", ")}{unread.length > 5 && " and more"}</Notice>}
-      <ul className="mt-2 flex flex-col gap-1">
-        {found.map(({ s, key, lines }) => (
-          <LogRow key={key} log={{ cluster: s.cluster, name: s.pod, count: s.match_count, error: s.status === "ERROR", timestamp: lines[0]?.timestamp ?? null, lines: lines.slice(0, 200).map((l) => ({ timestamp: l.timestamp, text: l.display })) }} terms={results.searched} />
-        ))}
-      </ul>
+      <p className="text-xs text-muted-foreground">{files.filter((s) => s.match_count > 0).length} of {files.length} server log files searched have this ID.</p>
+      {others.length > 0 && (
+        <details className="group mt-2 rounded-md border">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-2 py-1.5 text-sm font-medium hover:bg-muted">
+            <span className="flex-1">Also in {others.length} log file{others.length === 1 ? "" : "s"} outside the steps</span>
+            <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
+          </summary>
+          <ul className="flex flex-col gap-1 border-t p-2">{others.map((o) => <LogRow key={o.key} log={o} terms={results.searched} />)}</ul>
+        </details>
+      )}
     </section>
   );
 }
@@ -511,6 +535,8 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
   }
 
   const lines = results?.project?.lines ?? [];
+  // A single step is opened at once: there is nothing to choose.
+  React.useEffect(() => { const l = results?.project?.lines ?? []; setOpen(l.length === 1 && l[0].found ? 0 : null); }, [results]);
   const flow = React.useMemo(() => {
     const at = (l: { name: string }) => lines.indexOf(l as (typeof lines)[number]) + 1;
     const bad = lines.find((l) => l.error);
@@ -617,18 +643,23 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
                   <span className="flex items-center gap-2 pt-1 font-mono text-xs whitespace-nowrap">
                     {when(l.timestamp)}
                     {l.error && <Badge variant="danger">error</Badge>}
+                    {l.found && serverStep(l.workload) && <span className="font-sans text-muted-foreground">{l.count} line{l.count === 1 ? "" : "s"}</span>}
                     {l.found && <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === i && "rotate-90")} />}
                   </span>
                 </button>
-                {open === i && l.found && (
+                {open === i && l.found && (serverStep(l.workload) ? (
+                  <ul className="mx-2 mb-2 flex flex-col gap-1" data-testid="step-files">
+                    {filesWithId(results.sources.filter((s) => readsFile(l.workload, s)), l.line_has).map((f) => <LogRow key={f.key} log={f} terms={results.searched} />)}
+                  </ul>
+                ) : (
                   <div className="mx-2 mb-2 max-h-[50vh] overflow-auto rounded-md border">
                     {l.matches.map((x, k) => <LogLine key={k} text={x.text} timestamp={x.timestamp} terms={results.searched} />)}
                   </div>
-                )}
+                ))}
               </li>
             ))}
           </ol>
-          <FilesWithId results={results} />
+          <OtherFiles results={results} />
           </>}
         </Card>
       )}

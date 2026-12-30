@@ -189,8 +189,8 @@ only the files changed within the search's time range, and brings back only the 
 before and after, so large logs are not copied. With many files it first asks which ones have the ID, 25 files per
 connection, and opens only those (up to 5000 files per server).
 
-Trace looks in every log file of the servers a project uses, not only the ones its steps name, and lists the files
-that have the ID under the steps. Matches show as soon as each file is found, while the rest is still searched. Turn that off under **Options** to search only the steps' files. Nothing else runs on the server: it lists files with `find` and reads
+Trace looks in every log file of the servers a project uses, not only the ones its steps name, and lists the
+files that have the ID: a step opens to its files, a file to its lines, and files outside the steps are folded below. Matches show as soon as each file is found, while the rest is still searched. Turn that off under **Options** to search only the steps' files. Nothing else runs on the server: it lists files with `find` and reads
 with `grep`, in the configured folders only. The server's host key is remembered on the first connect (in
 `known_hosts` in the data folder) and a changed key is refused.
 
