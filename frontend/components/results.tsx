@@ -112,6 +112,9 @@ function SourceDetail({ source, searched, onClose }: { source: Source; searched:
 export function ResultsView({ results, onSearchFor }: { results: Results; onSearchFor?: (value: string) => void }) {
   const [open, setOpen] = React.useState<number | null>(null);
   const { sources, correlation } = results;
+  // A server can have hundreds of files; the ones without the value are only counted.
+  const hidden = (s: Source) => s.kind === "file" && s.status === "NOT_SEEN";
+  const quiet = sources.filter(hidden).length;
 
   React.useEffect(() => {
     const first = sources.findIndex((s) => s.status === "ERROR");
@@ -142,7 +145,7 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
                 <tr><Th>Serial</Th><Th>Pod or file</Th><Th>Namespace</Th><Th>Container</Th><Th>Matches</Th><Th>Error lines</Th><Th>Status</Th></tr>
               </thead>
               <tbody>
-                {sources.map((s, i) => (
+                {sources.map((s, i) => hidden(s) ? null : (
                   <tr key={i} onClick={() => setOpen(i)} className={cn("cursor-pointer hover:bg-muted", open === i && "bg-muted")}>
                     <Td>{s.serial || "-"}</Td>
                     <Td>
@@ -158,6 +161,7 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
                 ))}
               </tbody>
             </Table>
+            {quiet > 0 && <p className="p-2 text-xs text-muted-foreground">{quiet} more server log file(s) were searched and don't have it.</p>}
           </Card>
           {open !== null && sources[open] && <SourceDetail source={sources[open]} searched={results.searched} onClose={() => setOpen(null)} />}
         </TabsContent>
@@ -175,7 +179,7 @@ export function ResultsView({ results, onSearchFor }: { results: Results; onSear
               ))}
               {!correlation.events.length && <li className="text-sm text-muted-foreground">No matching events.</li>}
             </ol>
-            {correlation.not_seen.length > 0 && <p className="mt-3 text-sm"><span className="font-medium">Not seen in:</span> {correlation.not_seen.join(", ")}</p>}
+            {correlation.not_seen.length > 0 && <p className="mt-3 text-sm"><span className="font-medium">Not seen in:</span> {correlation.not_seen.slice(0, 20).join(", ")}{correlation.not_seen.length > 20 && ` and ${correlation.not_seen.length - 20} more`}</p>}
           </Card>
         </TabsContent>
       </Tabs>

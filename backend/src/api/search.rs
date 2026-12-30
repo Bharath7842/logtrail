@@ -162,7 +162,7 @@ pub async fn execute(State(state): State<AppState>, user: User, Json(mut req): J
                 .map(|(server_id, paths)| crate::search::types::ServerTarget {
                     server_id,
                     files: None,
-                    paths: Some(paths),
+                    paths: (!req.all_server_files).then_some(paths),
                 })
                 .collect();
             Some(p)

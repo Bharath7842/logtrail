@@ -70,6 +70,9 @@ pub struct SearchRequest {
     /// Search the pods of this project, in its order. Sets the cluster and the workloads.
     #[serde(default)]
     pub project_id: Option<Uuid>,
+    /// With a project: search every log file of its servers, not only the ones its steps name.
+    #[serde(default)]
+    pub all_server_files: bool,
     /// "auto" (best saved flow), "none", or a flow id.
     #[serde(default = "auto")]
     pub flow: String,

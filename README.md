@@ -187,7 +187,10 @@ the project: logtrail never changes or deletes a file on the server.
 When a project has server steps, logtrail runs `grep` on the server (`zgrep` for `.gz`, where it is installed) in
 only the files changed within the search's time range, and brings back only the lines with the ID and the 10 lines
 before and after, so large logs are not copied. With many files it first asks which ones have the ID, 25 files per
-connection, and opens only those (up to 5000 files per server). Nothing else runs on the server: it lists files with `find` and reads
+connection, and opens only those (up to 5000 files per server).
+
+Trace looks in every log file of the servers a project uses, not only the ones its steps name, and lists the files
+that have the ID under the steps. Turn that off under **Options** to search only the steps' files. Nothing else runs on the server: it lists files with `find` and reads
 with `grep`, in the configured folders only. The server's host key is remembered on the first connect (in
 `known_hosts` in the data folder) and a changed key is refused.
 

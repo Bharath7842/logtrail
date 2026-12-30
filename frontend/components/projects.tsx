@@ -411,6 +411,44 @@ export function Setup({ project, clusters, onSaved, onDeleted, onClose }: { proj
   );
 }
 
+/** Every server log file that has the searched ID, a step or not, earliest first. */
+function FilesWithId({ results }: { results: Results }) {
+  const [open, setOpen] = React.useState("");
+  const files = results.sources.filter((s) => s.kind === "file");
+  if (!files.length) return null;
+  const found = files
+    .filter((s) => s.match_count > 0)
+    .map((s) => ({ s, key: `${s.cluster}:${s.pod}`, lines: s.blocks.flat().filter((l) => l.is_match) }))
+    .sort((a, b) => (a.lines[0]?.timestamp ?? "~").localeCompare(b.lines[0]?.timestamp ?? "~"));
+  const unread = files.filter((s) => s.status === "INCOMPLETE");
+  return (
+    <section className="border-t pt-3" data-testid="files-with-id">
+      <h3 className="text-sm font-semibold">Server log files with this ID</h3>
+      <p className="text-xs text-muted-foreground">{found.length} of {files.length} files searched have it.</p>
+      {unread.length > 0 && <Notice strong>{unread.length} file(s) could not be read to the end, so the ID may be in them too: {unread.slice(0, 5).map((s) => `${s.pod} (${s.warnings.join("; ")})`).join(", ")}{unread.length > 5 && " and more"}</Notice>}
+      <ul className="mt-2 flex flex-col gap-1">
+        {found.map(({ s, key, lines }) => (
+          <li key={key} className="rounded-md border" data-testid="file-with-id">
+            <button onClick={() => setOpen(open === key ? "" : key)} aria-expanded={open === key} className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
+              <span className="min-w-0 flex-1 break-all"><span className="text-muted-foreground">{s.cluster}:</span><span className="font-mono text-xs">{s.pod}</span></span>
+              {s.status === "ERROR" && <Badge variant="danger">error</Badge>}
+              <span className="text-xs whitespace-nowrap text-muted-foreground">{s.match_count} line{s.match_count === 1 ? "" : "s"}</span>
+              <span className="font-mono text-xs">{clock(lines[0]?.timestamp ?? null)}</span>
+              <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open === key && "rotate-90")} />
+            </button>
+            {open === key && (
+              <div className="mx-2 mb-2 max-h-[50vh] overflow-auto rounded-md bg-muted p-2 font-mono text-xs leading-5 whitespace-pre-wrap break-all">
+                {lines.slice(0, 200).map((l) => <div key={l.line_no}>{l.display}</div>)}
+                {s.match_count > Math.min(lines.length, 200) && <div className="text-muted-foreground">Only the first {Math.min(lines.length, 200)} of {s.match_count} lines are shown.</div>}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** The one row on top: project, ID, time, search and setup. */
 export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { projects: Project[]; chosen: string; choose: (id: string) => void; onEdit: () => void; onNew?: () => void; saved?: Results | null }) {
   const project = projects.find((p) => p.id === chosen);
@@ -426,6 +464,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
   const [options, setOptions] = React.useState(false);
   const [mode, setMode] = React.useState("exact");
   const [caseSensitive, setCaseSensitive] = React.useState(false);
+  const [allFiles, setAllFiles] = React.useState(true);
   const [previous, setPrevious] = React.useState(false);
   const [tab, setTab] = React.useState<"steps" | "all">("steps");
   React.useEffect(() => { setResults(null); setError(""); }, [chosen]);
@@ -445,7 +484,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
     if (!project || !time) return;
     setBusy(true); setError(""); setResults(null); setOpen(null); setTab("steps");
     try {
-      setResults(await runSearch({ value: value.trim(), project_id: project.id, flow: "none", time, mode, case_sensitive: caseSensitive, include_previous: previous, before: 10, after: 10 }, setProgress));
+      setResults(await runSearch({ value: value.trim(), project_id: project.id, flow: "none", time, mode, case_sensitive: caseSensitive, include_previous: previous, all_server_files: allFiles, before: 10, after: 10 }, setProgress));
     } catch (err: any) {
       setError(err.message);
     }
@@ -507,6 +546,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             </Label>
             <CheckRow label="Match upper and lower case" checked={caseSensitive} onChange={setCaseSensitive} />
             <CheckRow label="Include earlier container runs" checked={previous} onChange={setPrevious} />
+            {project.pods.some((p) => serverStep(p.workload)) && <CheckRow label="Search every log file on the servers, not only the steps" checked={allFiles} onChange={setAllFiles} />}
           </div>
         )}
       </Card>
@@ -566,6 +606,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
               </li>
             ))}
           </ol>
+          <FilesWithId results={results} />
           </>}
         </Card>
       )}
