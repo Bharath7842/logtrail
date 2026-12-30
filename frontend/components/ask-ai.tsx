@@ -175,7 +175,7 @@ export function AskAi({ results, project, onSaved }: { results: Results; project
     setDraft(""); setError(""); setThinking(""); setBusy(true);
     const abort = (stop.current = new AbortController());
     try {
-      await apiLines(`/search/${results.id}/ask`, { engine, messages: talk.filter((m) => m.content).map(({ role, content }) => ({ role, content })) }, (e) => {
+      await apiLines(`/search/${results.id}/ask`, { engine, messages: talk.filter((m) => m.content || m.steps).map(({ role, content, steps }) => ({ role, content: steps ? `[The user was shown a card with ${steps.length} steps.]\n${content}` : content })) }, (e) => {
         if (e.thinking) setThinking((t) => (t + e.thinking).slice(-300));
         if (e.text) show({ content: answer.content + e.text });
         if (e.clear) { show({ content: "" }); setThinking(""); }

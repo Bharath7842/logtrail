@@ -552,10 +552,7 @@ fn log_named<'a>(sources: &'a [SourceResult], name: &str) -> anyhow::Result<&'a 
     if let Some(s) = sources.iter().filter(is).max_by_key(|s| s.match_count) {
         return Ok(s);
     }
-    let mut has: Vec<&SourceResult> = sources
-        .iter()
-        .filter(|s| s.info.pod.contains(wanted) || label(s).contains(wanted))
-        .collect();
+    let mut has: Vec<&SourceResult> = sources.iter().filter(|s| s.info.pod.contains(wanted) || label(s).contains(wanted)).collect();
     if has.iter().any(|s| s.match_count > 0) {
         has.retain(|s| s.match_count > 0);
     }
