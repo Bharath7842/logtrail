@@ -433,6 +433,19 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// Runs the fixed health script, which only reads, and gives its numbers.
+    pub async fn health(&self) -> anyhow::Result<super::health::Health> {
+        let run = self.command("sh", &["-c".into(), super::health::SCRIPT.into()]).output();
+        let out = tokio::time::timeout(std::time::Duration::from_secs(25), run)
+            .await
+            .context("The server did not answer in time. It may be overloaded, or a firewall or VPN may be in the way.")?
+            .context("Could not run the check. Install the OpenSSH client on the machine running logtrail")?;
+        if self.server.kind == "ssh" && out.status.code() == Some(255) {
+            bail!("{}", plain_ssh_error(&String::from_utf8_lossy(&out.stderr), self.server.uses_password()));
+        }
+        super::health::parse(&String::from_utf8_lossy(&out.stdout))
+    }
+
     /// Opens the pasted key here first, so a wrong or missing passphrase is named as such
     /// (the server only ever says "permission denied").
     async fn key_problem(&self) -> Option<String> {

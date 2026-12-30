@@ -14,7 +14,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 use tokio_util::sync::CancellationToken;
 
 pub const MAX_LINE: usize = 64 * 1024;
-const MAX_KEPT_LINES: usize = 4000;
+pub const MAX_KEPT_LINES: usize = 4000;
 
 pub enum Matcher {
     Literal { ac: AhoCorasick, terms: Vec<String>, exact: bool },
@@ -87,6 +87,8 @@ pub struct Plan {
     pub until: Option<DateTime<Utc>>,
     pub before: usize,
     pub after: usize,
+    /// Lines kept from one log, matches and their context together.
+    pub max_lines: usize,
     pub max_bytes: u64,
     pub now: DateTime<Utc>,
     pub cancel: CancellationToken,
@@ -118,7 +120,7 @@ pub struct Scanner {
 
 impl Scanner {
     pub fn new(plan: Arc<Plan>, offset: FixedOffset) -> Self {
-        let extractor = ContextExtractor::new(plan.before, plan.after, MAX_KEPT_LINES);
+        let extractor = ContextExtractor::new(plan.before, plan.after, plan.max_lines);
         Self {
             plan,
             extractor,
@@ -255,7 +257,7 @@ impl Scanner {
         }
         if self.extractor.truncated {
             out.warnings
-                .push(format!("Only the first {MAX_KEPT_LINES} context lines are shown; narrow the search"));
+                .push(format!("Only the first {} context lines are shown; narrow the search", self.plan.max_lines));
         }
         let mut seen: Vec<bool> = vec![false; keywords.len()];
         let lowered: Vec<String> = keywords.iter().map(|k| k.to_lowercase()).collect();
@@ -330,6 +332,7 @@ mod tests {
             until: None,
             before: 2,
             after: 2,
+            max_lines: MAX_KEPT_LINES,
             max_bytes: 1 << 20,
             now: Utc::now(),
             cancel: CancellationToken::new(),

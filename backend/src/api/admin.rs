@@ -2,6 +2,7 @@
 use crate::auth::{self, COOKIE};
 use crate::cloud::mock;
 use crate::error::{AppError, AppResult};
+use crate::sources::health::Health;
 use crate::sources::server::{self, Session, check_name, check_path};
 use crate::state::{AppState, User, UserRow};
 use crate::storage::database::{audit, list_text, now_text};
@@ -567,14 +568,7 @@ pub async fn server_files(
         };
         let _ = tx.send(last).await;
     });
-    let lines = futures::stream::unfold(rx, |mut rx| async move {
-        let line = rx.recv().await?;
-        Some((Ok::<_, std::convert::Infallible>(format!("{line}\n")), rx))
-    });
-    Ok((
-        [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
-        axum::body::Body::from_stream(lines),
-    ))
+    Ok(super::json_lines(rx))
 }
 
 /// Runs Connect's checks again on a saved server.
@@ -588,6 +582,20 @@ pub async fn test_server(State(state): State<AppState>, user: User, Path(id): Pa
         .await
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
     Ok(Json(json!({ "connected": connected, "checks": checks, "files": files })))
+}
+
+/// CPU, memory, disks and the rest, read from the server now. Nothing is stored.
+pub async fn server_health(State(state): State<AppState>, user: User, Path(id): Path<Uuid>) -> AppResult<Json<Health>> {
+    if !user.can_server(id) {
+        return Err(AppError::Forbidden);
+    }
+    let server = server::find(&state.db, id).await?.ok_or(AppError::NotFound)?;
+    let (key, passphrase) = (state.server_key(&server)?, state.server_passphrase(&server)?);
+    let bad = |e: anyhow::Error| AppError::BadRequest(format!("{e:#}"));
+    let session = Session::open(&server, key, passphrase, &state.config.data_dir).await.map_err(bad)?;
+    let health = session.health().await.map_err(bad)?;
+    audit(&state.db, &user.username, "check server health", &server.name).await;
+    Ok(Json(health))
 }
 
 /// Adds a mock cluster and a mock server so every screen can be tried without a cloud account.

@@ -29,7 +29,7 @@ function Screen() {
           <Button asChild><Link href="/projects/?new=1"><Plus /> New project</Link></Button>
         </Card>
       )}
-      {!!projects?.length && <SearchBox projects={projects} chosen={chosen} choose={setChosen} onEdit={() => setEditing(true)} saved={saved} />}
+      {!!projects?.length && <SearchBox projects={projects} chosen={chosen} choose={setChosen} onEdit={() => setEditing(true)} saved={saved} onStepsSaved={() => load()} />}
       {projects && !projects.length && saved && <Card><ResultsView results={saved} /></Card>}
       {editing && project && (
         <SetupModal project={project} clusters={clusters} onClose={() => setEditing(false)}

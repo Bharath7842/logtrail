@@ -1,5 +1,6 @@
 "use client";
 import * as React from "react";
+import { ServerHealth } from "@/components/server-health";
 import { Shell, useUser } from "@/components/shell";
 import { Badge, Button, Card, CardTitle, Input, Label, Notice, Select, Table, Td, Textarea, Th } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -55,6 +56,8 @@ function Screen() {
   const [auth, setAuth] = React.useState("password");
   const [tried, setTried] = React.useState<Tried | null>(null);
   const [tests, setTests] = React.useState<{ name: string; tried: Tried } | null>(null);
+  const [health, setHealth] = React.useState<Server | null>(null);
+  const closeHealth = React.useCallback(() => setHealth(null), []);
   const [busy, setBusy] = React.useState("");
   const [message, setMessage] = React.useState("");
   const [error, setError] = React.useState("");
@@ -167,7 +170,7 @@ function Screen() {
             {kind === "ssh" && (
               <details className="rounded-md border p-2 text-xs">
                 <summary className="cursor-pointer font-medium">{auth === "key" ? "How to set up a user and key" : "How to set up a user"}</summary>
-                <p className="mt-2">logtrail only reads: it lists files and runs grep in these folders, nothing else. The server&apos;s host key is remembered on the first connect, and a changed key is refused.</p>
+                <p className="mt-2">logtrail only reads: it lists files and runs grep in these folders, and Health reads CPU, memory, disk and process numbers when you press it. The server&apos;s host key is remembered on the first connect, and a changed key is refused.</p>
                 <pre className="mt-2 overflow-x-auto rounded bg-muted p-2 font-mono text-[11px] leading-4">{SETUP[auth]}</pre>
                 <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => navigator.clipboard?.writeText(SETUP[auth])}>Copy commands</Button>
               </details>
@@ -189,6 +192,7 @@ function Screen() {
                   <Td className="text-xs break-all">{s.kind === "ssh" ? `${s.username}@${s.host}:${s.port}` : "this machine"}{s.kind === "ssh" && <div className="text-muted-foreground">{s.auth === "password" ? "password" : "SSH key"}</div>}</Td>
                   <Td className="max-w-72 font-mono text-xs break-all whitespace-pre-line">{s.log_paths.join("\n")}</Td>
                   <Td className="text-right whitespace-nowrap">
+                    <Button size="sm" variant="outline" className="mr-1" onClick={() => setHealth(s)}>Health</Button>
                     <Button size="sm" variant="outline" disabled={busy === s.id} onClick={() => act(s.id, async () => {
                       const t = await api<Tried>(`/servers/${s.id}/test`, "POST");
                       setTests({ name: s.name, tried: t });
@@ -210,6 +214,7 @@ function Screen() {
           )}
         </Card>
       </div>
+      {health && <ServerHealth server={health} onClose={closeHealth} />}
     </>
   );
 }

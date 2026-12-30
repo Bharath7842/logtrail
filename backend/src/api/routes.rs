@@ -1,4 +1,4 @@
-use super::{admin, cluster, csp, project, search, trace};
+use super::{admin, ai, cluster, csp, project, search, trace};
 use crate::state::AppState;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, header};
@@ -20,6 +20,8 @@ pub fn router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/servers/{id}", put(admin::update_server).delete(admin::delete_server))
         .route("/servers/{id}/files", post(admin::server_files))
         .route("/servers/{id}/test", post(admin::test_server))
+        .route("/servers/{id}/health", post(admin::server_health))
+        .route("/servers/{id}/health/ask", post(ai::ask_health))
         .route("/servers/try", post(admin::try_server))
         .route("/mock/load", post(admin::load_mock))
         .route("/cloud/connect", post(cluster::connect))
@@ -52,6 +54,8 @@ pub fn router(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route("/aws/profiles", get(trace::aws_profiles))
         .route("/search/execute", post(search::execute))
         .route("/search/{id}/events", get(search::events))
+        .route("/ai/models", get(ai::engines))
+        .route("/search/{id}/ask", post(ai::ask))
         .route("/search/{id}/cancel", post(search::cancel))
         .route("/search/history", get(search::history).delete(search::clear_history))
         .route("/search/history/{id}", delete(search::delete_history))

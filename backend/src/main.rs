@@ -77,6 +77,12 @@ async fn main() -> anyhow::Result<()> {
             data_dir,
             max_concurrency: env("MAX_CONCURRENCY").and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or(8),
             max_log_bytes: env("MAX_LOG_MB").and_then(|v| v.parse::<u64>().ok()).unwrap_or(200) * 1_048_576,
+            ollama_url: env("OLLAMA_URL")
+                .unwrap_or_else(|| "http://127.0.0.1:11434".into())
+                .trim_end_matches('/')
+                .to_string(),
+            ollama_model: env("OLLAMA_MODEL"),
+            claude_cli: env("CLAUDE_CLI").unwrap_or_else(|| "claude".into()),
             secure_cookies: tls.is_some() || env("SECURE_COOKIES").is_some(),
         }),
         jobs: Default::default(),

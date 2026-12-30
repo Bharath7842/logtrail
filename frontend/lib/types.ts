@@ -5,6 +5,18 @@ export type Pod = { id: string; name: string; namespace: string; node: string; s
 export type PodConfig = { cluster_id: string; workload_reference: string; display_name: string; serial_number: number; sort_order: number; group_name: string; enabled: boolean; search_configuration: { keywords: string[] } };
 export type Server = { id: string; name: string; kind: string; host: string; port: number; username: string; key_path: string; has_key: boolean; auth?: string; log_paths: string[]; utc_offset: string };
 
+export type Level = "ok" | "warning" | "critical";
+/** One reading of a server. null means it could not be read. */
+export type Health = {
+  checked_at: string; os: string | null; uptime_seconds: number | null; cores: number | null; cpu_percent: number | null;
+  memory: { total_kb: number; used_kb: number; percent: number; swap_total_kb: number; swap_used_kb: number } | null;
+  load: [number, number, number] | null;
+  disks: { mount: string; total_kb: number; used_kb: number; percent: number; level: Level }[];
+  processes: { pid: number; name: string; cpu_percent: number; memory_kb: number }[];
+  all_processes: boolean; failed_services: string[] | null; level: Level;
+  problems: { level: Level; about: "cpu" | "memory" | "load" | "service" | "disk"; text: string }[];
+};
+
 export type Detection = { classification: string; severity: string; rule: string };
 export type Line = { line_no: number; timestamp: string | null; original: string; display: string; is_match: boolean; matched: string[]; detections: Detection[] };
 export type Status = "ERROR" | "WARNING" | "NO_ERROR_SEEN" | "NOT_SEEN" | "INCOMPLETE";

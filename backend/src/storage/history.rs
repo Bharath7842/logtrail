@@ -33,6 +33,15 @@ pub async fn save(db: &Db, user_id: Uuid, req: &SearchRequest, res: &SearchResul
     Ok(())
 }
 
+/// The cluster a saved search read, if any.
+pub async fn cluster(db: &Db, id: Uuid) -> sqlx::Result<Option<Uuid>> {
+    let row: Option<(String,)> = sqlx::query_as("SELECT cluster_id FROM search_history WHERE id = $1")
+        .bind(id.to_string())
+        .fetch_optional(db)
+        .await?;
+    Ok(row.and_then(|(c,)| Uuid::parse_str(&c).ok()))
+}
+
 /// `only` limits to one user's searches.
 pub async fn list(db: &Db, only: Option<Uuid>) -> sqlx::Result<Vec<HistoryEntry>> {
     let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(

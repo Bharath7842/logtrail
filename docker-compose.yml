@@ -19,6 +19,10 @@ services:
       # First admin account. Change the password before others use this copy.
       APP_ADMIN_USER: ${APP_ADMIN_USER:-admin}
       APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD:-logtrail-admin}
+      # Ask AI: Ollama on this computer, and Claude when a token is set (in a file named .env next to this one).
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
     volumes:
       - logtrail-data:/data
     extra_hosts:

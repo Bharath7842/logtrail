@@ -26,12 +26,26 @@ RUN set -e; \
       cp "target/$triple/release/logtrail" /logtrail; \
     fi
 
+# The claude program, for Ask AI. Checked against the checksum Anthropic publishes for the release.
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS claude
+ARG TARGETARCH
+ARG CLAUDE_VERSION=2.1.345
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq
+RUN set -e; \
+    case "$TARGETARCH" in arm64) platform=linux-arm64 ;; amd64) platform=linux-x64 ;; *) echo "unsupported $TARGETARCH"; exit 1 ;; esac; \
+    base="https://downloads.claude.ai/claude-code-releases/$CLAUDE_VERSION"; \
+    curl -fsSL -o /claude "$base/$platform/claude"; \
+    sum=$(curl -fsSL "$base/manifest.json" | jq -er ".platforms[\"$platform\"].checksum"); \
+    echo "$sum  /claude" | sha256sum -c -; \
+    chmod 755 /claude
+
 FROM debian:bookworm-slim
 # ssh is only used to read log files on other servers.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates openssh-client curl \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --uid 10001 --create-home logtrail && mkdir /data && chown logtrail /data
 COPY --from=server /logtrail /usr/local/bin/logtrail
+COPY --from=claude /claude /usr/local/bin/claude
 COPY --from=screens /app/out /app/web
 USER logtrail
 ENV BIND=0.0.0.0:8080 DATA_DIR=/data STATIC_DIR=/app/web KUBE_LOCALHOST_ALIAS=kubernetes.docker.internal

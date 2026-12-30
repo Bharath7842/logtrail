@@ -23,7 +23,7 @@ export async function apiLines(path: string, body: unknown, onLine: (line: any) 
       onLine(data);
     }
   }
-  if (!done) throw new ApiError("Lost the connection before the search finished", 0);
+  if (!done) throw new ApiError("Lost the connection before the answer was complete", 0);
 }
 
 export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {

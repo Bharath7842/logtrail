@@ -267,7 +267,7 @@ fn own(user: &User) -> Option<Uuid> {
     (!user.is_admin()).then_some(user.id)
 }
 
-async fn load(state: &AppState, user: &User, id: Uuid) -> AppResult<Arc<SearchResults>> {
+pub(super) async fn load(state: &AppState, user: &User, id: Uuid) -> AppResult<Arc<SearchResults>> {
     if let Some(r) = state
         .jobs
         .lock()

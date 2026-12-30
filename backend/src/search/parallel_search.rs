@@ -1,5 +1,5 @@
 //! Runs one search across pods and server files with a bounded number of readers.
-use super::search_engine::{Matcher, Plan, Scanner, split_values};
+use super::search_engine::{MAX_KEPT_LINES, Matcher, Plan, Scanner, split_values};
 use super::text_replace::Replacer;
 use super::timestamps::parse_offset;
 use super::types::*;
@@ -392,6 +392,7 @@ pub async fn build_plan(state: &AppState, req: &SearchRequest, cancel: Cancellat
         until,
         before: req.before.min(500),
         after: req.after.min(500),
+        max_lines: MAX_KEPT_LINES,
         max_bytes: state.config.max_log_bytes,
         now,
         cancel,

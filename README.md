@@ -4,7 +4,8 @@ Follow one ID across your logs. Type a transaction ID, request ID or any text, p
 logtrail shows which services it went through, hop by hop, and where it failed or stopped. It reads
 Kubernetes pods on **AWS, Azure, GCP and Oracle Cloud** and log files on **any Linux server**.
 
-Rust (Axum) backend, Next.js + shadcn screens, SQLite or Postgres. No AI and no Python.
+Rust (Axum) backend, Next.js + shadcn screens, SQLite or Postgres. **Ask AI** (optional) explains a
+search with a local Ollama model or Claude.
 
 ## Start it
 
@@ -140,6 +141,28 @@ With compose, add `- ~/.aws:/home/logtrail/.aws:ro` under `volumes`. The contain
 so on a Linux host that user must be able to read the files. When a temporary sign-in expires, sign in
 again on your machine and press **Get pods** again.
 
+## Ask AI: what happened, and when
+
+After a search in **Trace**, open **Ask AI** and ask, for example, *What happened, and at what time?* The model starts
+with the lines found, and logtrail also searches every log file and pod of that search for the other IDs on those lines
+(like `corr=` or `requestId=`), because the real cause is often in a line without your ID. It only reads: it has no
+tool that can change, delete or run anything, and it sees only logs that you may search.
+
+*Build the steps from these logs* shows the steps as a card. Each one is checked against a real log line, and its time
+comes from that line. **Use as project steps** saves them in the project; **Undo** puts the old ones back.
+
+| Model | Log lines go to | Set up |
+|---|---|---|
+| Ollama `gpt-oss` | nowhere, it runs on your computer (about 13 GB of memory) | install Ollama, then `ollama pull gpt-oss:20b` |
+| Claude Haiku 5.5 | Anthropic; passwords and tokens are hidden first, phone numbers are not | see below |
+
+The Docker image has the `claude` program. Sign it in once: run `claude setup-token` on your computer, put the token in
+a file named `.env` next to `docker-compose.yml` as `CLAUDE_CODE_OAUTH_TOKEN=...`, and run `scripts/start.sh`. Keep that
+file private. Everyone who can sign in to this logtrail then uses that Claude account. Without Docker, logtrail uses the
+`claude` program that is installed and signed in on that computer.
+
+An AI can be wrong. Check the times and files it names in **Log lines**.
+
 ## Projects: set up once, search many times
 
 1. Open **Projects**, press **New project**, give it a name and pick the cluster (or **No cluster** when every step is
@@ -190,9 +213,15 @@ before and after, so large logs are not copied. With many files it first asks wh
 connection, and opens only those (up to 5000 files per server).
 
 Trace looks in every log file of the servers a project uses, not only the ones its steps name, and lists the
-files that have the ID: a step opens to its files, a file to its lines, and files outside the steps are folded below. Matches show as soon as each file is found, while the rest is still searched. Turn that off under **Options** to search only the steps' files. Nothing else runs on the server: it lists files with `find` and reads
+files that have the ID: a step opens to its files, a file to its lines, and files outside the steps are folded below. Matches show as soon as each file is found, while the rest is still searched. Turn that off under **Options** to search only the steps' files. A search runs nothing else on the server: it lists files with `find` and reads
 with `grep`, in the configured folders only. The server's host key is remembered on the first connect (in
 `known_hosts` in the data folder) and a changed key is refused.
+
+**Health** shows a Linux server's CPU, memory, disks, load, top processes and failed services as they are now. It runs one
+fixed, read-only script over the same connection, needs no sudo and nothing installed, and stores nothing. Amber means
+85% or more of the CPU, memory or a disk, a 5-minute load of 1 per core, or a failed service; red means 95%, or a load of 2 per core.
+**Explain with AI** sends those numbers, with the names of processes, folders and services (never command lines), to the
+model you pick, only when you press it. The AI can't run anything on the server.
 
 **Sign in with** picks a password or an SSH key. A key keeps working when the user's password changes, and it can be
 taken back by removing its line from `authorized_keys`. A password, or a key's passphrase, is handed to `ssh` through
@@ -333,6 +362,10 @@ Data is not copied from SQLite to Postgres when you switch.
 | `SECURE_COOKIES` | off | set when HTTPS is handled in front of logtrail |
 | `MAX_CONCURRENCY` | 8 | pod logs read at once |
 | `MAX_LOG_MB` | 200 | most read from one log per search |
+| `OLLAMA_URL` | `http://127.0.0.1:11434` (this computer's Ollama in docker compose) | where Ollama answers, for Ask AI |
+| `OLLAMA_MODEL` | none | one more Ollama model to offer besides `gpt-oss` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | none | signs Claude in, for Ask AI |
+| `CLAUDE_CLI` | `claude` | path of the `claude` program |
 
 The compose file listens on your own machine only. Put HTTPS in front before others use it over a network.
 

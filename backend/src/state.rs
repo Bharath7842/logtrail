@@ -21,6 +21,11 @@ pub struct Config {
     pub max_concurrency: usize,
     pub max_log_bytes: u64,
     pub secure_cookies: bool,
+    /// Where Ollama answers, and a model to offer besides gpt-oss.
+    pub ollama_url: String,
+    pub ollama_model: Option<String>,
+    /// The `claude` program.
+    pub claude_cli: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

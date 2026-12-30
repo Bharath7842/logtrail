@@ -9,3 +9,4 @@ data/
 secret.key
 next-env.d.ts
 *.tsbuildinfo
+.gstack/

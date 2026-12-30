@@ -2,10 +2,12 @@
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronRight, CopyPlus, FileDown, FileUp, GripVertical, Pencil, Plus, RefreshCw, Search, Server as ServerIcon, SlidersHorizontal, X } from "lucide-react";
+import { ChevronRight, CopyPlus, FileDown, FileUp, GripVertical, Pencil, Plus, RefreshCw, Search, Server as ServerIcon, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { AskAi } from "@/components/ask-ai";
+import { DateTimePicker } from "@/components/date-time";
 import { Shell } from "@/components/shell";
 import { LogLine, ResultsView, when } from "@/components/results";
 import { Badge, Button, Card, CardTitle, CheckRow, Input, Label, Notice, Select, Table, Td, Textarea, Th } from "@/components/ui";
@@ -492,7 +494,7 @@ function OtherFiles({ results }: { results: Results }) {
 }
 
 /** The one row on top: project, ID, time, search and setup. */
-export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { projects: Project[]; chosen: string; choose: (id: string) => void; onEdit: () => void; onNew?: () => void; saved?: Results | null }) {
+export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved, onStepsSaved }: { projects: Project[]; chosen: string; choose: (id: string) => void; onEdit: () => void; onNew?: () => void; saved?: Results | null; onStepsSaved: () => void }) {
   const project = projects.find((p) => p.id === chosen);
   const [value, setValue] = React.useState("");
   const [hours, setHours] = React.useState(24);
@@ -509,7 +511,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
   const [caseSensitive, setCaseSensitive] = React.useState(false);
   const [allFiles, setAllFiles] = React.useState(true);
   const [previous, setPrevious] = React.useState(false);
-  const [tab, setTab] = React.useState<"steps" | "all">("steps");
+  const [tab, setTab] = React.useState<"steps" | "all" | "ai">("steps");
   React.useEffect(() => { setResults(null); setError(""); }, [chosen]);
   React.useEffect(() => { if (saved) { setResults(saved); setValue(saved.searched.join(" ")); setTab(saved.project ? "steps" : "all"); } }, [saved]);
   React.useEffect(() => { setAt(new Date().toISOString().slice(0, 16)); }, []);
@@ -535,6 +537,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
   }
 
   const lines = results?.project?.lines ?? [];
+  const list = tab === "all" || (tab === "steps" && !lines.length);
   // A single step is opened at once: there is nothing to choose.
   React.useEffect(() => { const l = results?.project?.lines ?? []; setOpen(l.length === 1 && l[0].found ? 0 : null); }, [results]);
   const flow = React.useMemo(() => {
@@ -549,7 +552,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
   }, [lines]);
   return (
     <>
-      <Card className="p-3">
+      <Card className="relative z-10 p-3">
         <form onSubmit={run} className="flex flex-wrap items-end gap-2" data-testid="search-row">
           {projects.length > 0 && (
             <Label className="w-52">Project
@@ -569,7 +572,7 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
               </Label>
               {!hours && (
                 <>
-                  <Label className="w-52">Date and time (UTC)<Input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} /></Label>
+                  <div className="flex w-52 flex-col gap-1.5 text-sm font-medium">Date and time (UTC)<DateTimePicker value={at} onChange={setAt} /></div>
                   <Label className="w-24">± hours<Input type="number" min={1} max={168} value={pad} onChange={(e) => setPad(Math.min(168, Math.max(1, Number(e.target.value))))} /></Label>
                 </>
               )}
@@ -618,10 +621,13 @@ export function SearchBox({ projects, chosen, choose, onEdit, onNew, saved }: { 
             {lines.length > 0 && <Badge variant={flow.level === "error" ? "danger" : "default"} className="text-sm" data-testid="project-status">{flow.status}</Badge>}
             <div className="ml-auto flex rounded-md border p-0.5 text-xs" role="tablist">
               {lines.length > 0 && <button role="tab" aria-selected={tab === "steps"} onClick={() => setTab("steps")} className={cn("cursor-pointer rounded px-2 py-1", tab === "steps" && "bg-muted font-medium")}>Steps</button>}
-              <button role="tab" aria-selected={tab === "all"} onClick={() => setTab("all")} data-testid="all-lines-tab" className={cn("cursor-pointer rounded px-2 py-1", (tab === "all" || !lines.length) && "bg-muted font-medium")}>Log lines</button>
+              <button role="tab" aria-selected={tab === "all"} onClick={() => setTab("all")} data-testid="all-lines-tab" className={cn("cursor-pointer rounded px-2 py-1", list && "bg-muted font-medium")}>Log lines</button>
+              <button role="tab" aria-selected={tab === "ai"} onClick={() => setTab("ai")} data-testid="ai-tab" className={cn("flex cursor-pointer items-center gap-1 rounded px-2 py-1", tab === "ai" && "bg-muted font-medium")}><Sparkles className="size-3" /> Ask AI</button>
             </div>
           </div>
-          {(tab === "all" || !lines.length) ? <><p className="text-xs text-muted-foreground">Each pod shows 10 lines before its first line with the ID and 10 after its last one.</p><ResultsView results={results} /></> : <>
+          {/* Kept while another tab is open, so the talk isn't lost. */}
+          <div className={tab === "ai" ? "flex flex-1 flex-col" : "hidden"}><AskAi key={results.id} results={results} project={results.project?.id === project?.id ? project : undefined} onSaved={onStepsSaved} /></div>
+          {tab === "ai" ? null : list ? <><p className="text-xs text-muted-foreground">Each pod shows 10 lines before its first line with the ID and 10 after its last one.</p><ResultsView results={results} /></> : <>
           <p className="text-sm text-muted-foreground" data-testid="trace-summary">
             <span className="font-medium text-foreground">{project?.name ?? results.searched.join(" ")}</span>
             {" · "}{lines.filter((l) => l.found).length} of {lines.length} steps reached
