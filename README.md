@@ -156,7 +156,7 @@ comes from that line. **Use as project steps** saves them in the project; **Undo
 | Ollama `gpt-oss` | nowhere, it runs on your computer (about 13 GB of memory) | install Ollama, then `ollama pull gpt-oss:20b` |
 | Claude Haiku 5.5 | Anthropic; passwords and tokens are hidden first, phone numbers are not | see below |
 
-The Docker image has the `claude` program. Sign it in once: run `claude setup-token` on your computer, put the token in
+The Docker image has the `claude` program. Sign it in once with `scripts/claude-login.sh`, or by hand: run `claude setup-token` on your computer, put the token in
 a file named `.env` next to `docker-compose.yml` as `CLAUDE_CODE_OAUTH_TOKEN=...`, and run `scripts/start.sh`. Keep that
 file private. Everyone who can sign in to this logtrail then uses that Claude account. Without Docker, logtrail uses the
 `claude` program that is installed and signed in on that computer.
